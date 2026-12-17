@@ -192,7 +192,7 @@ function shiftContents(box: Box, dx: number, dy: number): void {
 
 function register(ctx: Ctx, box: Box): void {
   if (!ctx.allBoxes.includes(box)) ctx.allBoxes.push(box);
-  if (box.element && !ctx.boxForElement.has(box.element)) ctx.boxForElement.set(box.element, box);
+  if (box.element && box.type !== 'text' && box.type !== 'break' && !ctx.boxForElement.has(box.element)) ctx.boxForElement.set(box.element, box);
 }
 
 // ---------------------------------------------------------------------------
@@ -1398,6 +1398,31 @@ function splitGridTracks(raw: string): string[] {
   return out.slice(0, 12);
 }
 
+function parseGridAreas(raw: string): string[][] {
+  const rows: string[][] = [];
+  const re = /["']([^"']*)["']/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw))) {
+    const cells = m[1].trim().split(/\s+/).filter(Boolean);
+    if (cells.length) rows.push(cells.map((c) => (c === '.' || c === '...' ? '' : c)));
+  }
+  return rows;
+}
+
+function gridAreaBounds(areas: string[][], name: string): { r: number; c: number; rs: number; cs: number } | null {
+  let r0 = Infinity, c0 = Infinity, r1 = -1, c1 = -1;
+  for (let r = 0; r < areas.length; r++) {
+    for (let c = 0; c < areas[r].length; c++) {
+      if (areas[r][c] === name) {
+        r0 = Math.min(r0, r); c0 = Math.min(c0, c);
+        r1 = Math.max(r1, r); c1 = Math.max(c1, c);
+      }
+    }
+  }
+  if (r1 < 0) return null;
+  return { r: r0, c: c0, rs: r1 - r0 + 1, cs: c1 - c0 + 1 };
+}
+
 function layoutGrid(box: Box, ctx: Ctx, definiteContentH: number | null, cb: CB): number {
   const s = box.style;
   const contentX = box.cx;
@@ -1405,25 +1430,148 @@ function layoutGrid(box: Box, ctx: Ctx, definiteContentH: number | null, cb: CB)
   const contentW = box.cw;
   const colGap = Math.max(0, len(s, 'column-gap', contentW) ?? 0);
   const rowGap = Math.max(0, len(s, 'row-gap', contentW) ?? 0);
+  const areas = parseGridAreas(s.get('grid-template-areas') || '');
+  const areaCols = areas.reduce((n, row) => Math.max(n, row.length), 0);
   const tracks = splitGridTracks(s.get('grid-template-columns') || 'none');
-  if (!tracks.length) tracks.push('1fr');
-  const cols = tracks.length;
+  const templates = tracks.length ? tracks : ['1fr'];
+  const cols = Math.max(templates.length, areaCols, 1);
+  while (templates.length < cols) templates.push('1fr');
+  const items = box.children.filter((c) => {
+    if (c.position === 'absolute') {
+      ctx.absStack[ctx.absStack.length - 1]?.push({ box: c, staticX: contentX, staticY: contentY });
+      return false;
+    }
+    if (c.position === 'fixed') {
+      ctx.fixedPending.push({ box: c, staticX: contentX, staticY: contentY });
+      return false;
+    }
+    return true;
+  });
+  if (!items.length) return 0;
+
+  // grid-auto-flow: column with no explicit column template: lay items out side by side.
+  const autoFlow = (s.get('grid-auto-flow') || 'row').toLowerCase();
+  const templateCols = (s.get('grid-template-columns') || 'none').trim();
+  if (autoFlow.includes('column') && (templateCols === 'none' || templateCols === '') && !areas.length) {
+    let x = contentX;
+    let maxH = 0;
+    for (const item of items) {
+      computeEdges(item, contentW);
+      const intr = intrinsicWidths(item, ctx).max + chromeX(item);
+      const w = applyWidthBounds(item, Math.min(intr, contentW), contentW);
+      layoutBlockBox(item, { x: 0, y: 0, width: contentW, height: null }, ctx, { forcedWidth: w });
+      shiftBox(item, x + item.margin.left - item.x, contentY + item.margin.top - item.y);
+      maxH = Math.max(maxH, item.margin.top + item.height + item.margin.bottom);
+      x += w + item.margin.left + item.margin.right + colGap;
+    }
+    return maxH;
+  }
+
+  interface Place { item: Box; r: number; c: number; rs: number; cs: number; explicit: boolean }
+  const places: Place[] = [];
+  const occupied = new Set<string>();
+  const mark = (p: Place) => {
+    for (let r = p.r; r < p.r + p.rs; r++) for (let c = p.c; c < p.c + p.cs; c++) occupied.add(`${r},${c}`);
+  };
+  const parseSpan = (raw: string, lineCount: number): { start: number | null; span: number } => {
+    const v = raw.trim().toLowerCase();
+    if (!v || v === 'auto') return { start: null, span: 1 };
+    const sp = /^span\s+(\d+)/.exec(v);
+    if (sp) return { start: null, span: Math.max(1, parseInt(sp[1], 10)) };
+    const parts = v.split('/').map((x) => x.trim());
+    const num = (x: string): number | null => (/^\d+$/.test(x) ? parseInt(x, 10) : null);
+    const a = num(parts[0] || '');
+    if (a != null) {
+      if (parts.length > 1) {
+        const b = num(parts[1]);
+        if (b != null) return { start: Math.max(0, a - 1), span: Math.max(1, b - a) };
+      }
+      return { start: Math.max(0, a - 1), span: 1 };
+    }
+    return { start: null, span: 1 };
+  };
+  for (const item of items) {
+    const ga = (item.style.get('grid-area') || 'auto').trim();
+    let p: Place | null = null;
+    if (ga && ga !== 'auto') {
+      if (/^[a-z_-][\w-]*$/i.test(ga) && areas.length) {
+        const b = gridAreaBounds(areas, ga);
+        if (b) p = { item, ...b, explicit: true };
+      } else {
+        const parts = ga.split('/').map((x) => x.trim());
+        const num = (x: string | undefined): number | null => (x && /^\d+$/.test(x) ? parseInt(x, 10) : null);
+        if (num(parts[0]) != null) {
+          const r0 = Math.max(0, (num(parts[0]) ?? 1) - 1);
+          const c0 = Math.max(0, (num(parts[1]) ?? 1) - 1);
+          const r1 = num(parts[2]);
+          const c1 = num(parts[3]);
+          const rs = r1 != null ? Math.max(1, r1 - r0) : 1;
+          const cs = c1 != null ? Math.max(1, c1 - c0) : 1;
+          p = { item, r: r0, c: c0, rs, cs, explicit: true };
+        }
+      }
+    }
+    if (!p) {
+      // grid-column / grid-row longhands (auto-placement uses these starts).
+      const gc = parseSpan(item.style.get('grid-column') || 'auto', cols);
+      const gr = parseSpan(item.style.get('grid-row') || 'auto', 1);
+      if (gc.start != null || gr.start != null) {
+        p = { item, r: gr.start ?? 0, c: Math.min(cols - 1, gc.start ?? 0), rs: gr.span, cs: Math.min(cols, gc.span), explicit: false };
+      }
+    }
+    if (p) {
+      if (p.c + p.cs > cols) p.cs = Math.max(1, cols - p.c);
+      mark(p);
+      places.push(p);
+    } else {
+      places.push({ item, r: -1, c: -1, rs: 1, cs: 1, explicit: false });
+    }
+  }
+  // Auto-place remaining items in row-major order.
+  let cursorR = 0;
+  let cursorC = 0;
+  for (const p of places) {
+    if (p.r >= 0) continue;
+    for (;;) {
+      if (cursorC >= cols) { cursorC = 0; cursorR++; }
+      let fits = true;
+      for (let r = cursorR; r < cursorR + p.rs && fits; r++) for (let c = cursorC; c < cursorC + p.cs; c++) if (occupied.has(`${r},${c}`)) { fits = false; break; }
+      if (fits && cursorC + p.cs <= cols) break;
+      cursorC++;
+    }
+    p.r = cursorR; p.c = cursorC;
+    mark(p);
+    cursorC += p.cs;
+  }
+
+  // Size columns: fixed tracks, intrinsic auto/min-content tracks, then flexible tracks.
   const widths = new Array<number>(cols).fill(0);
   const frs = new Array<number>(cols).fill(0);
+  const caps = new Array<number>(cols).fill(0);
+  const autoTracks = new Array<boolean>(cols).fill(false);
+  const intrinsic = new Array<number>(cols).fill(0);
   let fixed = 0;
   let frTotal = 0;
-  let autoCount = 0;
+  let capCount = 0;
   for (let c = 0; c < cols; c++) {
-    const t = tracks[c].toLowerCase();
+    const t = templates[c].toLowerCase();
     const fr = /^([\d.]+)fr$/.exec(t);
     const minmaxFr = /^minmax\((.*),\s*([\d.]+)fr\s*\)$/.exec(t);
+    const minmaxLen = /^minmax\((.*),\s*(.+)\)$/.exec(t);
     if (fr || minmaxFr) {
       const weight = fr ? parseFloat(fr[1]) || 1 : parseFloat(minmaxFr![2]) || 1;
       frs[c] = weight;
       frTotal += weight;
-    } else if (t === 'auto' || t === 'min-content' || t === 'max-content' || t.startsWith('minmax(')) {
-      widths[c] = -1;
-      autoCount++;
+    } else if (minmaxLen) {
+      const maxLen = evaluateLength(minmaxLen[2].trim(), { fontSize: fontSizePx(s), rootFontSize: 16, viewportWidth: 0, height: 0, percentBase: contentW } as never);
+      if (maxLen != null) {
+        caps[c] = Math.max(0, maxLen);
+        capCount++;
+      } else {
+        autoTracks[c] = true;
+      }
+    } else if (t === 'auto' || t === 'min-content' || t === 'max-content') {
+      autoTracks[c] = true;
     } else {
       let w = 0;
       const pct = /^([\d.]+)%$/.exec(t);
@@ -1436,12 +1584,56 @@ function layoutGrid(box: Box, ctx: Ctx, definiteContentH: number | null, cb: CB)
       fixed += widths[c];
     }
   }
-  const totalGaps = colGap * Math.max(0, cols - 1);
-  const remaining = Math.max(0, contentW - fixed - totalGaps);
-  const totalUnits = frTotal + autoCount;
+  for (const p of places) {
+    if (p.cs !== 1 || !autoTracks[p.c]) continue;
+    const t = (templates[p.c] || '').toLowerCase();
+    const intr = intrinsicWidths(p.item, ctx);
+    let w = (t === 'min-content' ? intr.min : intr.max) + chromeX(p.item);
+    w = Math.max(0, Math.min(w, contentW));
+    intrinsic[p.c] = Math.max(intrinsic[p.c], w);
+  }
   for (let c = 0; c < cols; c++) {
-    if (frs[c] > 0) widths[c] = totalUnits > 0 ? (frs[c] / totalUnits) * remaining : 0;
-    else if (widths[c] < 0) widths[c] = totalUnits > 0 ? remaining / totalUnits : 0;
+    if (autoTracks[c]) {
+      let w = intrinsic[c];
+      // No item in this track: share the remaining space with other auto tracks.
+      if (w === 0 && places.every((p) => p.c !== c)) w = contentW / cols;
+      widths[c] = w;
+      fixed += w;
+    }
+  }
+  const totalGaps = colGap * Math.max(0, cols - 1);
+  let remaining = Math.max(0, contentW - fixed - totalGaps);
+  const totalFlex = frTotal + capCount;
+  if (totalFlex > 0) {
+    if (capCount > 0) {
+      for (let c = 0; c < cols; c++) {
+        if (caps[c] > 0) {
+          const share = frTotal > 0 ? (remaining / totalFlex) : (remaining / capCount);
+          const w = Math.min(caps[c], share);
+          widths[c] = w;
+          remaining -= w;
+        }
+      }
+    }
+    if (frTotal > 0) {
+      for (let c = 0; c < cols; c++) {
+        if (frs[c] > 0) widths[c] = (frs[c] / frTotal) * remaining;
+      }
+    } else if (remaining > 0) {
+      // Give capped tracks any leftover space up to their caps.
+      let grew = true;
+      while (grew && remaining > 0.5) {
+        grew = false;
+        for (let c = 0; c < cols && remaining > 0.5; c++) {
+          if (caps[c] > widths[c]) {
+            const add = Math.min(caps[c] - widths[c], remaining);
+            widths[c] += add;
+            remaining -= add;
+            grew = true;
+          }
+        }
+      }
+    }
   }
   const colX: number[] = [];
   let acc = contentX;
@@ -1449,58 +1641,54 @@ function layoutGrid(box: Box, ctx: Ctx, definiteContentH: number | null, cb: CB)
     colX[c] = acc;
     acc += widths[c] + colGap;
   }
-  const items = box.children.filter((c) => {
-    if (c.position === 'absolute') {
-      ctx.absStack[ctx.absStack.length - 1]?.push({ box: c, staticX: contentX, staticY: contentY });
-      return false;
+  const rowCount = Math.max(1, places.reduce((n, p) => Math.max(n, p.r + p.rs), 0), areas.length);
+  const rowH = new Array<number>(rowCount).fill(0);
+  const rowSpecs = splitGridTracks(s.get('grid-template-rows') || 'none');
+  for (let r = 0; r < rowCount; r++) {
+    const t = (rowSpecs[r] || '').toLowerCase();
+    if (t && !/^(auto|min-content|max-content|1fr|.*fr|minmax\\(.*\\))$/.test(t)) {
+      const px = evaluateLength(t, { fontSize: fontSizePx(s), rootFontSize: 16, viewportWidth: 0, rootFontSize2: 0 } as never);
+      if (px != null) rowH[r] = Math.max(0, px);
     }
-    if (c.position === 'fixed') {
-      ctx.fixedPending.push({ box: c, staticX: contentX, staticY: contentY });
-      return false;
-    }
-    return true;
-  });
-  let y = contentY;
-  let col = 0;
-  let i = 0;
-  let anyRow = false;
-  while (i < items.length) {
-    const rowItems: { item: Box; col: number; span: number }[] = [];
-    while (i < items.length && col < cols) {
-      const item = items[i];
-      const gc = (item.style.get('grid-column') || 'auto').trim().toLowerCase();
-      let start = col;
-      let span = 1;
-      const spanM = /span\s+(\d+)/.exec(gc);
-      if (spanM) span = Math.max(1, parseInt(spanM[1], 10) || 1);
-      else if (gc !== 'auto' && /^\d/.test(gc)) {
-        const parts = gc.split('/').map((p) => parseInt(p.trim(), 10));
-        if (Number.isFinite(parts[0]) && parts[0] >= 1) start = parts[0] - 1;
-        if (parts.length > 1 && Number.isFinite(parts[1])) span = Math.max(1, parts[1] - (parts[0] || 1));
-      }
-      if (start < 0 || start >= cols) start = col;
-      span = Math.max(1, Math.min(span, cols - start));
-      if (start < col) break;
-      rowItems.push({ item, col: start, span });
-      col = start + span;
-      i++;
-    }
-    if (!rowItems.length) break;
-    anyRow = true;
-    let rowH = 0;
-    for (const { item, col: c, span } of rowItems) {
-      let w = 0;
-      for (let k = c; k < c + span && k < cols; k++) w += widths[k] + (k > c ? colGap : 0);
-      computeEdges(item, contentW);
-      layoutBlockBox(item, { x: colX[c], y, width: contentW, height: null }, ctx, { forcedWidth: w });
-      rowH = Math.max(rowH, item.margin.top + item.height + item.margin.bottom);
-    }
-    y += rowH + rowGap;
-    col = 0;
   }
+  // Lay each item out at its column span width to get its height.
+  for (const p of places) {
+    let w = 0;
+    for (let k = p.c; k < Math.min(cols, p.c + p.cs); k++) w += widths[k] + (k > p.c ? colGap : 0);
+    computeEdges(p.item, contentW);
+    layoutBlockBox(p.item, { x: 0, y: 0, width: contentW, height: null }, ctx, { forcedWidth: w });
+    const outerH = p.item.margin.top + p.item.height + p.item.margin.bottom;
+    if (p.rs === 1) {
+      rowH[p.r] = Math.max(rowH[p.r], outerH);
+    } else {
+      let have = rowGap * (p.rs - 1);
+      for (let r = p.r; r < p.r + p.rs && r < rowCount; r++) have += rowH[r];
+      if (outerH > have) {
+        const last = Math.min(rowCount - 1, p.r + p.rs - 1);
+        rowH[last] += outerH - have;
+      }
+    }
+  }
+  const rowY: number[] = [];
+  let yy = contentY;
+  for (let r = 0; r < rowCount; r++) {
+    rowY[r] = yy;
+    yy += rowH[r] + rowGap;
+  }
+  for (const p of places) {
+    const item = p.item;
+    let w = 0;
+    for (let k = p.c; k < Math.min(cols, p.c + p.cs); k++) w += widths[k] + (k > p.c ? colGap : 0);
+    const targetX = colX[p.c] + item.margin.left;
+    const targetY = rowY[p.r] + item.margin.top;
+    shiftBox(item, targetX - item.x, targetY - item.y);
+    void w;
+  }
+  let total = 0;
+  for (let r = 0; r < rowCount; r++) total += rowH[r] + (r > 0 ? rowGap : 0);
   void definiteContentH;
   void cb;
-  return anyRow ? Math.max(0, y - contentY - rowGap) : 0;
+  return total;
 }
 
 // ---------------------------------------------------------------------------

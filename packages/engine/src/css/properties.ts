@@ -305,9 +305,114 @@ export function expandDeclaration(propertyRaw: string, valueRaw: string): Expand
       return [];
     }
     case 'grid-template': {
-      // Only grid-template-columns is used by the engine; keep it when given.
-      return [{ property: 'grid-template-columns', value: values[0] ?? 'none' }];
+      // grid-template: <rows> / <columns>. Rows and areas are not laid out; keep columns.
+      let depth = 0;
+      let quote = '';
+      let slash = -1;
+      for (let i = 0; i < value.length; i++) {
+        const ch = value[i];
+        if (quote) {
+          if (ch === quote) quote = '';
+        } else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '(') depth++;
+        else if (ch === ')') depth = Math.max(0, depth - 1);
+        else if (ch === '/' && depth === 0) {
+          slash = i;
+          break;
+        }
+      }
+      if (slash >= 0) {
+        const rows = value.slice(0, slash).trim() || 'none';
+        const cols = value.slice(slash + 1).trim() || 'none';
+        return [{ property: 'grid-template-rows', value: rows }, { property: 'grid-template-columns', value: cols }];
+      }
+      if (/^none$/i.test(value)) return [{ property: 'grid-template-rows', value: 'none' }, { property: 'grid-template-columns', value: 'none' }];
+      return [];
     }
+    case 'inline-size':
+      return [{ property: 'width', value }];
+    case 'block-size':
+      return [{ property: 'height', value }];
+    case 'min-inline-size':
+      return [{ property: 'min-width', value }];
+    case 'min-block-size':
+      return [{ property: 'min-height', value }];
+    case 'max-inline-size':
+      return [{ property: 'max-width', value }];
+    case 'max-block-size':
+      return [{ property: 'max-height', value }];
+    case 'margin-inline-start':
+      return [{ property: 'margin-left', value }];
+    case 'margin-inline-end':
+      return [{ property: 'margin-right', value }];
+    case 'margin-block-start':
+      return [{ property: 'margin-top', value }];
+    case 'margin-block-end':
+      return [{ property: 'margin-bottom', value }];
+    case 'margin-inline': {
+      const [a, b = a] = values;
+      return [{ property: 'margin-left', value: a }, { property: 'margin-right', value: b }];
+    }
+    case 'margin-block': {
+      const [a, b = a] = values;
+      return [{ property: 'margin-top', value: a }, { property: 'margin-bottom', value: b }];
+    }
+    case 'padding-inline-start':
+      return [{ property: 'padding-left', value }];
+    case 'padding-inline-end':
+      return [{ property: 'padding-right', value }];
+    case 'padding-block-start':
+      return [{ property: 'padding-top', value }];
+    case 'padding-block-end':
+      return [{ property: 'padding-bottom', value }];
+    case 'padding-inline': {
+      const [a, b = a] = values;
+      return [{ property: 'padding-left', value: a }, { property: 'padding-right', value: b }];
+    }
+    case 'padding-block': {
+      const [a, b = a] = values;
+      return [{ property: 'padding-top', value: a }, { property: 'padding-bottom', value: b }];
+    }
+    case 'inset-inline-start':
+      return [{ property: 'left', value }];
+    case 'inset-inline-end':
+      return [{ property: 'right', value }];
+    case 'inset-block-start':
+      return [{ property: 'top', value }];
+    case 'inset-block-end':
+      return [{ property: 'bottom', value }];
+    case 'inset-inline': {
+      const [a, b = a] = values;
+      return [{ property: 'left', value: a }, { property: 'right', value: b }];
+    }
+    case 'inset-block': {
+      const [a, b = a] = values;
+      return [{ property: 'top', value: a }, { property: 'bottom', value: b }];
+    }
+    case 'border-inline-start':
+      return parseBorderShorthand('left', values) ?? [];
+    case 'border-inline-end':
+      return parseBorderShorthand('right', values) ?? [];
+    case 'border-block-start':
+      return parseBorderShorthand('top', values) ?? [];
+    case 'border-block-end':
+      return parseBorderShorthand('bottom', values) ?? [];
+    case 'border-inline-start-width':
+      return [{ property: 'border-left-width', value }];
+    case 'border-inline-end-width':
+      return [{ property: 'border-right-width', value }];
+    case 'border-block-start-width':
+      return [{ property: 'border-top-width', value }];
+    case 'border-block-end-width':
+      return [{ property: 'border-bottom-width', value }];
+    case 'border-inline-start-color':
+      return [{ property: 'border-left-color', value }];
+    case 'border-inline-end-color':
+      return [{ property: 'border-right-color', value }];
+    case 'border-block-start-color':
+      return [{ property: 'border-top-color', value }];
+    case 'border-block-end-color':
+      return [{ property: 'border-bottom-color', value }];
     case 'grid-column':
     case 'grid-row': {
       return [{ property, value: values.join(' ') }];
@@ -382,6 +487,23 @@ export const SHORTHAND_LONGHANDS: Record<string, string[]> = {
   'list-style': ['list-style-type', 'list-style-position', 'list-style-image'],
   'text-decoration': ['text-decoration-line', 'text-decoration-color'],
   inset: ['top', 'right', 'bottom', 'left'],
+  'inline-size': ['width'],
+  'block-size': ['height'],
+  'min-inline-size': ['min-width'],
+  'min-block-size': ['min-height'],
+  'max-inline-size': ['max-width'],
+  'max-block-size': ['max-height'],
+  'margin-inline': ['margin-left', 'margin-right'],
+  'margin-block': ['margin-top', 'margin-bottom'],
+  'padding-inline': ['padding-left', 'padding-right'],
+  'padding-block': ['padding-top', 'padding-bottom'],
+  'inset-inline': ['left', 'right'],
+  'inset-block': ['top', 'bottom'],
+  'border-inline-start': ['border-left-width', 'border-left-style', 'border-left-color'],
+  'border-inline-end': ['border-right-width', 'border-right-style', 'border-right-color'],
+  'border-block-start': ['border-top-width', 'border-top-style', 'border-top-color'],
+  'border-block-end': ['border-bottom-width', 'border-bottom-style', 'border-bottom-color'],
+  'grid-template': ['grid-template-rows', 'grid-template-columns'],
 };
 
 /** Properties that inherit by default. */
@@ -466,6 +588,8 @@ export const INITIAL_VALUES: Record<string, string> = {
   // Grid
   'grid-template-columns': 'none',
   'grid-template-rows': 'none',
+  'grid-template-areas': 'none',
+  'grid-area': 'auto',
   'grid-auto-flow': 'row',
   'grid-auto-rows': 'auto',
   'grid-auto-columns': 'auto',
