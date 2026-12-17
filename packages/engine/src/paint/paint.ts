@@ -366,7 +366,7 @@ function paintBoxInner(commands: PaintCommand[], box: Box, images: PaintOptions 
     paintFrame(commands, box.x, box.y, box.width, box.height, box.style);
   }
   const ovx = box.style?.get('overflow-x') ?? 'visible';
-  const clips = box.type === 'block' && (ovx === 'hidden' || ovx === 'auto' || ovx === 'scroll' || ovx === 'clip') && box.width > 0 && box.height > 0;
+  const clips = (box.type === 'block' || box.type === 'inline') && (ovx === 'hidden' || ovx === 'auto' || ovx === 'scroll' || ovx === 'clip') && box.width > 0 && box.height > 0;
   if (clips) commands.push({ op: 'clip', x: box.x, y: box.y, w: box.width, h: box.height });
   // Inline frames of inline elements (background/borders).
   for (const line of box.lines) {

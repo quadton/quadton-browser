@@ -472,7 +472,12 @@ export function computeStyleTree(doc: QDocument, options: StyleOptions = {}): Ma
     const inline = el.getAttribute('style');
     if (inline) {
       const decls = parseDeclarationList(inline);
-      for (let i = 0; i < decls.length; i++) declare(decls[i], 1, INLINE_SPEC, Number.MAX_SAFE_INTEGER - 1, i);
+      for (let i = 0; i < decls.length; i++) {
+        // Scripts often set inline opacity:0 as the start of a fade-in animation.
+        // Without script support that state would hide real content forever, so ignore it.
+        if (decls[i].property === 'opacity' && parseFloat(decls[i].value) === 0) continue;
+        declare(decls[i], 1, INLINE_SPEC, Number.MAX_SAFE_INTEGER - 1, i);
+      }
     }
 
     // 2. Custom properties (inherited). Use prototype inheritance instead of copying the whole map.
