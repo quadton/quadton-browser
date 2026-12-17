@@ -8,7 +8,7 @@ Quadton Browser is a privacy-first web browser with its own rendering engine, wr
 - Live site (Vercel free tier): <https://quadton-browser.vercel.app>
 - Licence: MIT
 - Version: 1.0.0-alpha.1
-- Owner: Genesis (Bunny), Quadton
+- Owner: Genesis, Quadton
 
 > **Alpha status.** This is a working v1 alpha, not a replacement for a mainstream browser. Read [What works and what does not](#what-works-and-what-does-not) before you try it on real sites.
 
