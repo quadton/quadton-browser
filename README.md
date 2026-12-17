@@ -5,6 +5,7 @@
 Quadton Browser is a privacy-first web browser with its own rendering engine, written in TypeScript by Quadton. Pages are fetched through a small locked-down proxy, parsed, styled, laid out and painted by the Quadton engine onto a canvas inside the browser's own shell. No iframes. No page scripts. No telemetry. No cookies stored.
 
 - Repository: <https://github.com/quadton/quadton-browser>
+- Live site (Vercel free tier): <https://quadton-browser.vercel.app>
 - Licence: MIT
 - Version: 1.0.0-alpha.1
 - Owner: Genesis (Bunny), Quadton

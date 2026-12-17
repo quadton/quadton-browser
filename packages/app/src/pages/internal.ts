@@ -61,8 +61,8 @@ export function internalCss(themeName: 'light' | 'dark'): string {
   .topbar { display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; margin-bottom: 24px; border-bottom: 1px solid var(--line); }
   .brand { display: flex; align-items: center; font-size: 17px; font-weight: 800; letter-spacing: -0.02em; color: var(--ink); }
   .brand img { width: 22px; height: 22px; margin-right: 8px; }
-  .nav { font-size: 13px; }
-  .nav a { color: var(--muted); margin-left: 14px; font-weight: 500; }
+  .nav { display: flex; gap: 14px; font-size: 13px; }
+  .nav a { color: var(--muted); font-weight: 500; }
   .nav a.on { color: var(--ink); font-weight: 700; }
   .lede { color: var(--muted); font-size: 14px; margin: 0 0 22px 0; max-width: 640px; }
   .card { background-color: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px 22px 14px 22px; margin-bottom: 16px; }
@@ -76,8 +76,8 @@ export function internalCss(themeName: 'light' | 'dark'): string {
   .switch.on { background-color: var(--switch-on); }
   .knob { display: block; width: 18px; height: 18px; border-radius: 9px; background-color: #ffffff; }
   .switch.on .knob { margin-left: 18px; }
-  .seg { display: inline-block; padding: 6px 14px; border-radius: 9px; font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 6px; }
-  .seg.on { background-color: var(--accent); color: var(--accent-ink); }
+  .seg { display: inline-block; padding: 6px 14px; border-radius: 9px; border: 1px solid transparent; font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 6px; }
+  .seg.on { color: var(--accent-strong); border: 1px solid var(--accent-strong); font-weight: 800; }
   .btn { display: inline-block; padding: 8px 15px; border-radius: 10px; background-color: var(--surface-2); color: var(--ink); font-size: 13px; font-weight: 600; border: 1px solid var(--line); margin: 4px 8px 4px 0; }
   .btn.primary { background-color: var(--accent); color: var(--accent-ink); border: 1px solid var(--accent); }
   .btn.danger { color: var(--danger); }
@@ -105,6 +105,7 @@ export function internalCss(themeName: 'light' | 'dark'): string {
   td { padding: 10px; border-bottom: 1px solid var(--line); font-size: 14px; vertical-align: middle; }
   .tiles { display: flex; flex-wrap: wrap; margin: 0 -8px; }
   .tile { flex: 1 1 250px; background-color: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; margin: 8px; display: block; color: var(--ink); }
+  .tile-chip { display: block; font-size: 12px; font-weight: 700; color: var(--accent-strong); margin-bottom: 2px; }
   .tile-title { display: block; font-size: 16px; font-weight: 700; margin-bottom: 4px; color: var(--ink); }
   .tile-desc { display: block; font-size: 13px; color: var(--muted); line-height: 1.45; margin-bottom: 10px; }
   .hero { text-align: center; padding: 26px 20px 30px 20px; }
@@ -526,7 +527,7 @@ export function galleryPage(theme: 'light' | 'dark'): string {
     ['quadton://demo/error', 'Error page sample', 'See how Quadton explains blocked sites, DNS failures and bad addresses.', 'Errors'],
   ];
   const cards = tiles
-    .map(([href, title, desc, chip]) => `<a class="tile" href="${href}"><span class="chip">${chip}</span><span class="tile-title">${escapeHtml(title)}</span><span class="tile-desc">${escapeHtml(desc)}</span></a>`)
+    .map(([href, title, desc, chip]) => `<a class="tile" href="${href}"><span class="tile-chip">${escapeHtml(chip)}</span><span class="tile-title">${escapeHtml(title)}</span><span class="tile-desc">${escapeHtml(desc)}</span></a>`)
     .join('');
   const body = `
     <h1>Engine gallery</h1>
