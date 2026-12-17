@@ -88,6 +88,21 @@ export function makeBox(type: Box['type'], style: Style, element: QElement | nul
   };
 }
 
+const BLOCK_LEVEL_DISPLAYS = new Set(['block', 'flex', 'grid', 'table', 'list-item', 'flow-root']);
+
+function hasBlockLevelChild(el: QElement, styles: Map<QElement, Style>, depth = 0): boolean {
+  if (depth > 4) return false;
+  for (const child of el.children) {
+    const s = styles.get(child);
+    if (!s) continue;
+    const d = s.get('display');
+    if (d === 'none') continue;
+    if (BLOCK_LEVEL_DISPLAYS.has(d)) return true;
+    if (d === 'contents' && hasBlockLevelChild(child, styles, depth + 1)) return true;
+  }
+  return false;
+}
+
 function addElementChildren(el: QElement, parentBox: Box, styles: Map<QElement, Style>): void {
   const style = styles.get(el);
   if (!style) return;
@@ -132,8 +147,15 @@ export function buildBoxForElement(el: QElement, styles: Map<QElement, Style>, p
   else if (display === 'inline' || display === 'contents') type = 'inline';
   else type = 'block';
 
+  // Unknown elements (for example custom elements) default to display:inline in the UA sheet.
+  // When they wrap block content, blockify them so their children are laid out as blocks
+  // instead of being flattened into the parent's inline run.
+  if (type === 'inline' && hasBlockLevelChild(el, styles)) {
+    type = 'block';
+  }
+
   const box = makeBox(type, style, el);
-  box.display = display;
+  box.display = type === 'block' && display === 'inline' ? 'block' : display;
   if (replaced) box.replaced = replaced;
   box.parent = parent;
   if (type === 'break') {

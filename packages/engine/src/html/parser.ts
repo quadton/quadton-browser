@@ -272,7 +272,9 @@ export class HTMLParser {
   private inAfterHead(token: HTMLToken): HTMLToken | null {
     if (token.type === 'text') {
       if (/^\s*$/.test(token.data)) {
-        this.ensureBody().appendChild(new QText(token.data));
+        // Keep whitespace between </head> and <body> on the html element so it does
+        // not create an empty body before the real <body> start tag arrives.
+        this.ensureHtml().appendChild(new QText(token.data));
         return null;
       }
     }
@@ -287,8 +289,12 @@ export class HTMLParser {
         return null;
       }
       if (token.name === 'body') {
-        this.bodyEl = new QElement('body', Object.fromEntries(token.attrs));
-        this.ensureHtml().appendChild(this.bodyEl);
+        if (this.bodyEl) {
+          this.mergeAttrs(this.bodyEl, token.attrs);
+        } else {
+          this.bodyEl = new QElement('body', Object.fromEntries(token.attrs));
+          this.ensureHtml().appendChild(this.bodyEl);
+        }
         this.stack = [this.htmlEl!, this.bodyEl];
         this.mode = 'inBody';
         return null;

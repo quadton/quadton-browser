@@ -294,6 +294,34 @@ describe('paint features for real pages', () => {
     expect(texts(commands).some((t) => t.text.includes('Please enable it'))).toBe(true);
   });
 
+  it('keeps a single body when whitespace precedes <body> and nested <body> tags appear', () => {
+    // GitHub embeds server-rendered partials (inside custom elements) that contain
+    // stray </head> and <body> tags. The parser must merge/ignore them.
+    const html =
+      '<!doctype html><html><head><style>body{margin:0}</style></head>\n  ' +
+      '<body class="real"><div id="a">A</div><react-partial><div><header id="h">Head</header></div></react-partial>' +
+      '<script>var s = "<\\/head><body class=fake>";</script></body></html>';
+    const out = renderHTML(html, { viewportWidth: 800, viewportHeight: 600 });
+    const bodies = out.document.querySelectorAll('body');
+    expect(bodies.length).toBe(1);
+    expect(bodies[0].getAttribute('class')).toBe('real');
+    expect(out.document.querySelector('#a')?.textContent).toBe('A');
+    expect(out.document.querySelector('#h')?.textContent).toBe('Head');
+    expect(out.document.querySelector('body body')).toBeNull();
+  });
+
+  it('does not flatten block children of inline custom elements', () => {
+    // Custom elements default to display:inline. Block content inside them must still
+    // be laid out as blocks instead of being flattened into the parent inline run.
+    const out = renderHTML('<html><body style="margin:0"><react-partial><div id="inner" style="display:block;height:40px;background:#eee">Hello world</div></react-partial></body></html>', { viewportWidth: 800, viewportHeight: 600 });
+    const inner = out.layout.boxForElement.get(out.document.querySelector('#inner')!)!;
+    const wrapper = out.layout.boxForElement.get(out.document.querySelector('react-partial')!)!;
+    expect(inner.width).toBeGreaterThan(100);
+    expect(inner.height).toBeGreaterThanOrEqual(40);
+    expect(wrapper.height).toBeGreaterThanOrEqual(40);
+    expect(texts(out.commands).some((t) => t.text.includes('Hello'))).toBe(true);
+  });
+
   it('uses data-src as an image fallback', () => {
     const { document } = renderHTML('<body><img id="i" data-src="lazy.png" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></body>', { viewportWidth: 800, viewportHeight: 600 });
     expect(document.querySelector('#i')).toBeTruthy();
