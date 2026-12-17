@@ -330,6 +330,9 @@ function edgeSumFor(box: Box, ctx: Ctx): { h: number; v: number } {
 
 function layoutBlockBox(box: Box, cb: CB, ctx: Ctx, opts: BlockOpts = {}): void {
   const s = box.style;
+  // A box can be laid out more than once (flex/grid measurement and final pass);
+  // clear its previous inline lines so text is not duplicated on every pass.
+  box.lines.length = 0;
   computeEdges(box, cb.width);
   const cx = chromeX(box);
   const cy = chromeY(box);
