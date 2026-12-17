@@ -23,4 +23,9 @@ jobs:
           git config user.email "bootstrap@quadton.local"
           git add -A
           git commit -m "Expand source archive"
-          git push
+          if git push origin HEAD:main 2>/tmp/push.err; then
+            echo "::notice::PUSH_OK"
+          else
+            echo "::error::PUSH_FAIL $(tr '\n' ' ' < /tmp/push.err | head -c 300)"
+            exit 1
+          fi
