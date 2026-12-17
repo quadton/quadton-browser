@@ -1,0 +1,295 @@
+// Paint: turn a layout tree into a flat list of drawing commands.
+// The commands are backend-agnostic; the browser app executes them on a canvas.
+
+import { Style } from '../css/cascade';
+import { RGBA, parseColor, BLACK, WHITE } from '../css/values';
+import { Box, LayoutResult, fontString, fontSizePx, lineHeightPx } from '../layout/types';
+
+export type Radii = [number, number, number, number];
+
+export type PaintCommand =
+  | { op: 'fillRect'; x: number; y: number; w: number; h: number; color: RGBA; radii?: Radii }
+  | { op: 'drawText'; x: number; y: number; text: string; font: string; color: RGBA; underline?: boolean; lineThrough?: boolean }
+  | { op: 'drawImage'; src: string; x: number; y: number; w: number; h: number; radii?: Radii; fit?: 'fill' | 'cover' }
+  | { op: 'clip'; x: number; y: number; w: number; h: number; radii?: Radii }
+  | { op: 'restore' }
+  | { op: 'pushTransform'; dx: number; dy: number }
+  | { op: 'popTransform' };
+
+export interface PaintOptions {
+  scrollY?: number;
+  /** Highlight rectangles in page coordinates (find in page). */
+  highlights?: { x: number; y: number; width: number; height: number; active?: boolean }[];
+  /** Colour used when a box has no background (canvas clear). */
+  defaultBackground?: RGBA;
+}
+
+function radiiOf(style: Style, basis: number): Radii | null {
+  const vals = ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'].map((p) => {
+    const raw = (style.get(p) || '0').trim();
+    if (raw.endsWith('%')) return (parseFloat(raw) / 100) * basis;
+    const v = parseFloat(raw);
+    return Number.isFinite(v) ? v : 0;
+  });
+  if (vals.every((v) => v <= 0)) return null;
+  const max = Math.max(0, Math.min(...vals.map((v) => v)));
+  if (max <= 0) return null;
+  return vals.map((v) => Math.min(v, basis / 2)) as Radii;
+}
+
+function isTransparent(c: RGBA): boolean {
+  return c.a <= 0;
+}
+
+function bgImageUrl(style: Style): string | null {
+  const raw = style.get('background-image') || 'none';
+  if (raw === 'none') return null;
+  const m = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/i.exec(raw);
+  if (!m) return null;
+  return (m[1] ?? m[2] ?? m[3] ?? '').trim() || null;
+}
+
+function borderColor(style: Style, side: string): RGBA {
+  return parseColor(style.get(`border-${side}-color`) || 'currentcolor', style.getColor('color')) ?? BLACK;
+}
+
+function borderWidth(style: Style, side: string): number {
+  const st = style.get(`border-${side}-style`);
+  if (!st || st === 'none' || st === 'hidden') return 0;
+  const v = parseFloat(style.get(`border-${side}-width`));
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+function paintFrame(commands: PaintCommand[], x: number, y: number, w: number, h: number, style: Style): void {
+  if (w <= 0 || h <= 0) return;
+  const radii = radiiOf(style, Math.min(w, h));
+  const bg = style.getColor('background-color');
+  const img = bgImageUrl(style);
+  const bw = {
+    top: borderWidth(style, 'top'), right: borderWidth(style, 'right'), bottom: borderWidth(style, 'bottom'), left: borderWidth(style, 'left'),
+  };
+  const hasBorder = bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left > 0;
+  if (radii && hasBorder) {
+    // Rounded borders: fill the rounded outer shape with the top border colour,
+    // then paint the background inset by the border widths.
+    const outer = borderColor(style, 'top');
+    commands.push({ op: 'fillRect', x, y, w, h, color: outer, radii });
+    const ix = bw.left;
+    const iy = bw.top;
+    const iw = Math.max(0, w - bw.left - bw.right);
+    const ih = Math.max(0, h - bw.top - bw.bottom);
+    const innerRadii: Radii = radii.map((r, i) => Math.max(0, r - (i === 0 || i === 3 ? bw.left : bw.right))) as Radii;
+    if (!isTransparent(bg) && iw > 0 && ih > 0) {
+      commands.push({ op: 'fillRect', x: x + ix, y: y + iy, w: iw, h: ih, color: bg, radii: innerRadii });
+    }
+    if (img && iw > 0 && ih > 0) commands.push({ op: 'drawImage', src: img, x: x + ix, y: y + iy, w: iw, h: ih, radii: innerRadii, fit: 'cover' });
+    return;
+  }
+  if (!isTransparent(bg)) {
+    const cmd: PaintCommand = { op: 'fillRect', x, y, w, h, color: bg };
+    if (radii) cmd.radii = radii;
+    commands.push(cmd);
+  }
+  if (img) {
+    const cmd: PaintCommand = { op: 'drawImage', src: img, x, y, w, h, fit: 'cover' };
+    if (radii) cmd.radii = radii;
+    commands.push(cmd);
+  }
+  if (hasBorder) {
+    if (bw.top > 0) commands.push({ op: 'fillRect', x, y, w, h: bw.top, color: borderColor(style, 'top') });
+    if (bw.bottom > 0) commands.push({ op: 'fillRect', x, y: y + h - bw.bottom, w, h: bw.bottom, color: borderColor(style, 'bottom') });
+    if (bw.left > 0) commands.push({ op: 'fillRect', x, y, w: bw.left, h, color: borderColor(style, 'left') });
+    if (bw.right > 0) commands.push({ op: 'fillRect', x: x + w - bw.right, y, w: bw.right, h, color: borderColor(style, 'right') });
+  }
+}
+
+function drawControlText(commands: PaintCommand[], box: Box, text: string, color: RGBA, muted: boolean): void {
+  if (!text) return;
+  const style = box.style;
+  const fs = 13.33;
+  const lineH = 18;
+  const padL = box.padding.left + box.border.left + 5;
+  const clipX = box.x + box.border.left;
+  const clipW = box.width - box.border.left - box.border.right;
+  commands.push({ op: 'clip', x: box.x, y: box.y, w: box.width, h: box.height });
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const baseline = box.y + box.border.top + box.padding.top + (box.replaced?.kind === 'textarea' ? 12 : Math.min(box.height / 2 + 4.5, box.height - 2)) + i * lineH;
+    if (baseline > box.y + box.height) break;
+    commands.push({ op: 'drawText', x: box.x + padL, y: baseline, text: lines[i], font: `13.33px ${style.get('font-family') || 'sans-serif'}`, color: muted ? { r: 130, g: 130, b: 140, a: 1 } : color });
+  }
+  commands.push({ op: 'restore' });
+  void clipX;
+  void clipW;
+  void fs;
+}
+
+function paintReplaced(commands: PaintCommand[], box: Box, images: Record<string, { width: number; height: number; data?: unknown }>): void {
+  const r = box.replaced;
+  if (!r) return;
+  if (r.kind === 'image') {
+    const res = images[r.src ?? ''];
+    // Content box of the replaced element.
+    const x = box.cx;
+    const y = box.cy;
+    const w = box.cw;
+    const h = box.ch;
+    if (w <= 0 || h <= 0) return;
+    if (res) {
+      commands.push({ op: 'drawImage', src: r.src ?? '', x, y, w, h, fit: 'fill' });
+    } else {
+      commands.push({ op: 'fillRect', x, y, w, h, color: { r: 233, g: 235, b: 240, a: 1 } });
+      commands.push({ op: 'fillRect', x, y, w, h: 1, color: { r: 205, g: 208, b: 216, a: 1 } });
+      commands.push({ op: 'fillRect', x, y: y + h - 1, w, h: 1, color: { r: 205, g: 208, b: 216, a: 1 } });
+      const label = r.alt || 'Image';
+      const font = '12px sans-serif';
+      const textW = Math.min(w - 12, label.length * 6.4);
+      if (w > 30 && h > 20 && textW > 0) {
+        const shown = label.length * 6.4 > w - 12 ? label.slice(0, Math.max(1, Math.floor((w - 12) / 6.4))) + '\u2026' : label;
+        commands.push({ op: 'drawText', x: x + Math.max(6, (w - textW) / 2), y: y + h / 2 + 4, text: shown, font, color: { r: 118, g: 122, b: 135, a: 1 } });
+      }
+    }
+    return;
+  }
+  if (r.kind === 'input') {
+    const type = r.controlType ?? 'text';
+    const color = { r: 26, g: 26, b: 30, a: 1 };
+    if (type === 'checkbox' || type === 'radio') {
+      const x = box.cx;
+      const y = box.cy;
+      const w = box.cw;
+      const h = box.ch;
+      if (type === 'radio') {
+        commands.push({ op: 'fillRect', x, y, w, h, color: { r: 255, g: 255, b: 255, a: 1 }, radii: [w / 2, w / 2, w / 2, w / 2] });
+        commands.push({ op: 'fillRect', x, y, w, h: 1.5, color: { r: 110, g: 110, b: 120, a: 1 }, radii: [w / 2, w / 2, w / 2, w / 2] });
+        if (r.checked) commands.push({ op: 'fillRect', x: x + 3.5, y: y + 3.5, w: w - 7, h: h - 7, color: { r: 10, g: 110, b: 200, a: 1 }, radii: [w, w, w, w] });
+      } else {
+        commands.push({ op: 'fillRect', x, y, w, h, color: r.checked ? { r: 10, g: 110, b: 200, a: 1 } : { r: 255, g: 255, b: 255, a: 1 }, radii: [2, 2, 2, 2] });
+        commands.push({ op: 'fillRect', x, y, w, h: 1, color: { r: 110, g: 110, b: 120, a: 1 }, radii: [2, 2, 2, 2] });
+        if (r.checked) {
+          commands.push({ op: 'fillRect', x: x + 3, y: y + 6, w: 4, h: 1.8, color: WHITE });
+          commands.push({ op: 'fillRect', x: x + 5.5, y: y + 7, w: 5.5, h: 1.8, color: WHITE });
+        }
+      }
+      return;
+    }
+    if (type === 'submit' || type === 'button' || type === 'reset') {
+      const label = r.value || (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : 'Button');
+      commands.push({ op: 'drawText', x: box.x + box.width / 2 - (label.length * 3.5), y: box.y + box.height / 2 + 4.5, text: label, font: '13.33px sans-serif', color });
+      return;
+    }
+    if (type === 'hidden') return;
+    const shown = type === 'password' ? '\u2022'.repeat((r.value ?? '').length) : (r.value || '');
+    if (shown) drawControlText(commands, box, shown, color, false);
+    else if (r.placeholder) drawControlText(commands, box, r.placeholder, color, true);
+    return;
+  }
+  if (r.kind === 'textarea') {
+    const color = { r: 26, g: 26, b: 30, a: 1 };
+    if (r.value) drawControlText(commands, box, r.value, color, false);
+    else if (r.placeholder) drawControlText(commands, box, r.placeholder, color, true);
+    return;
+  }
+  if (r.kind === 'select') {
+    const color = { r: 26, g: 26, b: 30, a: 1 };
+    drawControlText(commands, box, r.value ?? '', color, false);
+    // Chevron
+    const ax = box.x + box.width - box.border.right - 14;
+    const ay = box.y + box.height / 2 - 2;
+    commands.push({ op: 'drawText', x: ax, y: ay + 6, text: '\u25be', font: '10px sans-serif', color: { r: 90, g: 94, b: 104, a: 1 } });
+  }
+}
+
+function paintBox(commands: PaintCommand[], box: Box, images: PaintOptions & { images?: Record<string, { width: number; height: number; data?: unknown }> }): void {
+  const imgs = images.images ?? {};
+  if (box.type === 'block') {
+    paintFrame(commands, box.x, box.y, box.width, box.height, box.style);
+  }
+  // Inline frames of inline elements (background/borders).
+  for (const line of box.lines) {
+    for (const rect of line.inlineRects) {
+      paintFrame(commands, rect.x, rect.y, rect.width, rect.height, rect.style);
+    }
+    for (const f of line.fragments) {
+      const font = fontString(f.style);
+      const color = f.style.getColor('color');
+      if (f.underline) {
+        const uy = f.baseline + Math.max(1.5, fontSizePx(f.style) * 0.09);
+        commands.push({ op: 'fillRect', x: f.x, y: uy, w: f.width, h: Math.max(1, fontSizePx(f.style) / 14), color: parseColor(f.style.get('text-decoration-color') || 'currentcolor', color) ?? color });
+      }
+      if (f.lineThrough) {
+        const ty = f.baseline - fontSizePx(f.style) * 0.3;
+        commands.push({ op: 'fillRect', x: f.x, y: ty, w: f.width, h: Math.max(1, fontSizePx(f.style) / 14), color: parseColor(f.style.get('text-decoration-color') || 'currentcolor', color) ?? color });
+      }
+      commands.push({ op: 'drawText', x: f.x, y: f.baseline, text: f.text, font, color });
+    }
+  }
+  if (box.type === 'atomic') {
+    // Inline-blocks, buttons, controls and images: frame first, then replaced content.
+    paintFrame(commands, box.x, box.y, box.width, box.height, box.style);
+    if (box.replaced) paintReplaced(commands, box, imgs);
+  }
+  if (box.type === 'block' || box.type === 'inline' || (box.type === 'atomic' && (!box.replaced || box.replaced.kind === 'button'))) {
+    for (const child of box.children) {
+      if (child.position === 'absolute' || child.position === 'fixed') continue;
+      if (child.type === 'inline') paintBox(commands, child, images);
+      else if (child.type !== 'text' && child.type !== 'break') paintBox(commands, child, images);
+    }
+  }
+}
+
+function bodyBackgroundColor(layout: LayoutResult): RGBA {
+  const root = layout.root;
+  const rootBg = root.style?.getColor('background-color') ?? { r: 0, g: 0, b: 0, a: 0 };
+  if (!isTransparent(rootBg)) return rootBg;
+  // Look for the body box (first block child of html).
+  const findBody = (b: Box): Style | null => {
+    for (const c of b.children) {
+      if (c.element?.tagName === 'body') return c.style;
+      if (c.type === 'block') {
+        const inner = findBody(c);
+        if (inner) return inner;
+      }
+    }
+    return null;
+  };
+  const bodyStyle = findBody(root);
+  const bodyBg = bodyStyle?.getColor('background-color');
+  return bodyBg && !isTransparent(bodyBg) ? bodyBg : WHITE;
+}
+
+/** Generate paint commands for a layout result. */
+export function paintLayout(layout: LayoutResult, opts: PaintOptions & { images?: Record<string, { width: number; height: number; data?: unknown }> } = {}): PaintCommand[] {
+  const commands: PaintCommand[] = [];
+  // Viewport background: html background, else body background, else white.
+  const bg = bodyBackgroundColor(layout);
+  commands.push({ op: 'fillRect', x: 0, y: 0, w: layout.viewportWidth, h: Math.max(layout.viewportHeight, layout.contentHeight), color: bg });
+  paintBox(commands, layout.root, opts);
+  // Positioned boxes in z-index order.
+  for (const p of layout.positioned) {
+    if (p.position === 'fixed') {
+      commands.push({ op: 'pushTransform', dx: 0, dy: opts.scrollY ?? 0 });
+      paintBox(commands, p, opts);
+      commands.push({ op: 'popTransform' });
+    } else {
+      paintBox(commands, p, opts);
+    }
+  }
+  // Find-in-page highlights.
+  if (opts.highlights) {
+    for (const h of opts.highlights) {
+      commands.push({
+        op: 'fillRect',
+        x: h.x, y: h.y, w: h.width, h: h.height,
+        color: h.active ? { r: 255, g: 159, b: 10, a: 0.55 } : { r: 255, g: 214, b: 10, a: 0.4 },
+        radii: [2, 2, 2, 2],
+      });
+    }
+  }
+  return commands;
+}
+
+/** Number of drawing primitives, useful for benchmarks and tests. */
+export function countCommands(commands: PaintCommand[]): number {
+  return commands.length;
+}

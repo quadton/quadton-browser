@@ -1,0 +1,27 @@
+{
+  "name": "@quadton/engine",
+  "version": "1.0.0-alpha.1",
+  "description": "Quadton rendering engine: HTML, CSS, layout and paint commands. No DOM, no browser APIs.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run --coverage",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12"
+  }
+}

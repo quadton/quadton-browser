@@ -1,0 +1,94 @@
+# Architecture
+
+Quadton Browser is a TypeScript monorepo with two packages and one shared proxy core.
+
+```
+packages/engine   @quadton/engine   pure rendering engine (no DOM, no browser globals, no network)
+packages/app      @quadton/app      browser shell (plain TypeScript + CSS, bundled by Vite)
+server/           proxy-core.mjs    shared fetch proxy logic (Node http/https + dns)
+                  proxy-server.mjs  local server: static dist + /api/proxy + /api/health
+api/proxy.js      Vercel serverless wrapper around proxy-core.mjs
+```
+
+## Engine (`packages/engine`)
+
+The engine is backend-agnostic. It never touches `document`, `window`, canvases, networks or the file system; `scripts/lint.mjs` enforces this. Text measurement and image decoding are injected by the host.
+
+Pipeline (`RenderSession.render`):
+
+1. **HTML tokenizer** (`html/tokenizer.ts`) – streaming tokenizer with states for tags, attributes, comments, doctype, raw-text elements (`script`, `style`, `textarea`, `title`) and character references.
+2. **HTML parser** (`html/parser.ts`) – tree builder with implicit close rules (`p`, `li`, `dt/dd`, table parts), void elements, raw-text handling and error recovery. Produces a `QDocument` of `QElement`, `QText`, `QComment` nodes (`dom.ts`) with a small DOM API (`querySelector`, `querySelectorAll`, `classList`, `children`, `textContent`, `cloneNode`).
+3. **CSS tokenizer, values and parser** (`css/tokenizer.ts`, `css/values.ts`, `css/properties.ts`, `css/parser.ts`) – rules, at-rules (`@media`), declarations, shorthand expansion (`margin`, `padding`, `border`, `flex`, `gap`, `background`, `font`, ...), colours, lengths, percentages, `calc()`, custom properties and `var()`.
+4. **Selectors and cascade** (`css/selectors.ts`, `css/cascade.ts`) – type, class, id, attribute, descendant/child/sibling combinators, selector lists, specificity and source order; inheritance; user-agent stylesheet; `@media` evaluation including `prefers-color-scheme`; computed values normalized to strings (for example `rgb(...)`, `700`, pixel values).
+5. **Box tree and layout** (`layout/build.ts`, `layout/layout.ts`, `layout/types.ts`) – builds boxes from styled elements, resolves `display` (block, inline, inline-block, inline-flex, list-item, table parts, none), lays out block flow with margin collapsing, inline formatting with line breaking and text fragments, atomic inlines (images, controls, inline-blocks), lists, tables (`colspan`, `border-collapse`, `border-spacing`), flex rows/columns with wrapping, grow/shrink, gaps and alignment, and absolute/fixed positioning. Results: `Box` tree, `boxes`, `positioned`, `boxForElement`, `contentHeight`.
+6. **Paint** (`paint/paint.ts`) – flattens the layout into `PaintCommand` values: `fillRect` (with optional corner radii), `drawText`, `drawImage` (fill or cover), `clip`, `restore`, `pushTransform`, `popTransform`; adds find-in-page highlights; wraps fixed boxes in a scroll transform.
+7. **Hit testing, find and reader** (`paint/hit.ts`, `reader.ts`) – `hitTest` maps a page coordinate to the deepest element, `findInLayout` returns text rectangles, `extractReader` picks the main article block and `buildReaderPage` wraps it in a clean engine-rendered document.
+
+Public API (`index.ts`): `renderHTML`, `renderToCommands`, `layoutHTML`, `paintOnly`, `RenderSession`, `collectResourceRequests`, plus all module exports.
+
+## Shell (`packages/app`)
+
+- `src/main.ts` – mounts `BrowserApp`.
+- `src/app.ts` – the controller: shell DOM, tabs (history entries per tab, private flag), omnibox and suggestions, find bar, popovers (privacy shield, menu), command palette, landing screen, keyboard shortcuts, theme application, actions from engine-rendered pages, downloads, blocklist updates.
+- `src/viewer/page-view.ts` – one canvas-backed page per tab:
+  - loads internal pages/demos from `src/pages/*`, or web pages via `proxyFetch` + streaming reader loop into a `RenderSession`;
+  - draws `PaintCommand`s on a canvas with `ctx.setTransform(dpr * zoom)` and `ctx.translate(0, -scrollY)`;
+  - custom scrollbar, wheel/keyboard scrolling, resize-observer relayout, zoom per origin;
+  - CSS `<link>` and image fetching through the proxy with blocklist and permission checks, document-order image queue, lazy loading below the fold;
+  - overlays DOM `<button>` elements on engine elements that carry `data-action` (positions come from `layout.boxForElement`), and hit-tests anchors with `hitTest`;
+  - error pages, plain-text pages, direct image view, downloads, reader toggle, find in page, theme refresh.
+- `src/viewer/renderer.ts` – canvas backend for paint commands and canvas text measurement.
+- `src/state/store.ts` – persistent state in `localStorage` under `quadton.browser.v1` with debounced saves: settings, quick links, bookmarks, history (max 600), downloads list (max 100), counters (global and per site with blocked host names), zoom, permissions, custom blocklist domains. Private tabs never call mutating store methods.
+- `src/lib/` – `url.ts` (input normalization, HTTPS upgrade, internal URLs, formatting), `blocklist.ts` (bundled list, hosts parser, subdomain matcher), `network.ts` (proxy client, streaming reader, binary download, image decode), `storage.ts` (safe storage wrapper with in-memory fallback).
+- `src/pages/internal.ts` – engine HTML for settings, history, bookmarks, downloads, privacy report, site data, gallery, about, shortcuts, error pages, text view, image viewer, download page. `src/pages/demos.ts` – offline demo pages with inline SVG artwork.
+- `src/ui/` – DOM helpers and inline SVG icons, new-tab view, benchmark view.
+- `src/styles.css` – shell styling with CSS custom properties for the two themes.
+
+Data flow for a web page:
+
+```
+omnibox / link / suggestion
+        │
+        ▼
+BrowserApp.navigate(url) ──► tab.entries (history stack) ──► PageView.load(url)
+                                                               │
+                       https-first upgrade, scheme check       │
+                       blocklist check for subresources        ▼
+                                               GET /api/proxy?url=…
+                                                               │
+                       proxy validates URL, resolves DNS, pins address, fetches
+                                                               │
+                       stream HTML chunks ──► RenderSession.push ──► render (throttled) ──► canvas
+                                                               │
+                       after finish: collect CSS + images ──► addStylesheet / addImage ──► re-render
+```
+
+Static internal pages use the same engine pipeline synchronously. Their `data-action` attributes (for example `toggle:blockAds`, `theme:dark`, `history:remove:<id>`) are sent back to `BrowserApp.handleAction`, which updates the store and calls `PageView.refreshTheme()` to rebuild the page HTML.
+
+## Fetch proxy (`server/proxy-core.mjs`)
+
+`createProxyHandler({ limits, fetchUpstream, allowedOrigins })` returns an async `(req, res)` handler used by both the Node server and the Vercel function.
+
+Request checks, in order:
+
+1. Method must be `GET`.
+2. `Origin`, when present, must match the request `Host`, be a localhost origin, or be listed in `allowedOrigins`.
+3. `url` query parameter must pass `validateTargetUrl`: absolute `http:`/`https:` URL, no username/password, port 80 or 443 only (and the right port for the scheme), length limit, no whitespace or `%` in the host. Literal IPs must be public. Blocked host names, blocked suffixes (`.local`, `.internal`, `.localhost`, `.lan`, ...) and single-label hosts are rejected.
+4. `fetchUpstream` performs the request with Node `http`/`https` and a custom DNS `lookup`: every resolved address is checked with `isPrivateIp`; any private, loopback, link-local, CGNAT, multicast, reserved, documentation, IPv4-mapped, NAT64 or 6to4-embedded private address fails closed (`blocked_private`). The connection is pinned to the first validated address.
+5. Redirects (up to 5) are followed manually and every hop is re-validated.
+6. Response size is capped (4 MB general, 2 MB textual) and the overall request has a 10 s timeout.
+7. Content type must be on the allowlist (HTML, XHTML, CSS, plain text, XML, JSON, common images, fonts, PDF, ZIP, octet-stream).
+8. Upstream headers are discarded. The browser receives only: normalized content type, content length, `cache-control: no-store`, `x-content-type-options: nosniff`, `referrer-policy: no-referrer`, a sandboxing CSP (`default-src 'none'; style-src 'unsafe-inline'; sandbox`), `cross-origin-resource-policy: same-origin`, `x-quadton-proxy: 1`, plus `x-quadton-upstream-status` and `x-quadton-final-url`.
+9. Errors are JSON `{ error, message }` with `x-quadton-error` and the status from `ERROR_STATUS` (400/403/405/413/415/502/504/508).
+
+Upstream request headers are fixed by `buildRequestHeaders()`: Quadton user agent, conservative `accept`, `accept-language: en;q=0.9`, `accept-encoding: identity`, `dnt: 1`, `sec-gpc: 1`, no-cache hints. No cookies, no referer, no client headers are forwarded.
+
+## Build and bundle
+
+- Engine: `tsc -p packages/engine/tsconfig.build.json` to `packages/engine/dist` (ES2022 modules, declarations, source maps).
+- App: Vite 5 with `@quadton/engine` aliased to the engine source so the engine is tree-shaken into the app bundle. Output: one JS file, one CSS file, `index.html`, brand assets and the web manifest.
+- The app has no runtime dependency other than the engine; the engine has none.
+
+## Browser support
+
+Evergreen Chromium, Firefox and Safari with Canvas 2D, `createImageBitmap` (with an `<img>` fallback), ES2020 modules, `ResizeObserver` and CSS custom properties. The shell runs entirely on the client; there is no server-side rendering of the browser UI.

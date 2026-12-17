@@ -1,0 +1,136 @@
+// Canvas backend for the Quadton engine: executes PaintCommand lists.
+
+import type { PaintCommand, RGBA, ImageResource } from '@quadton/engine';
+
+export function rgba(c: RGBA): string {
+  const a = c.a >= 1 ? 1 : Math.max(0, c.a);
+  return `rgba(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)}, ${a})`;
+}
+
+export function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, radii?: [number, number, number, number]): void {
+  ctx.beginPath();
+  if (!radii) {
+    ctx.rect(x, y, w, h);
+    return;
+  }
+  const [tl, tr, br, bl] = radii.map((r) => Math.max(0, Math.min(r, w / 2, h / 2))) as [number, number, number, number];
+  ctx.moveTo(x + tl, y);
+  ctx.lineTo(x + w - tr, y);
+  ctx.arcTo(x + w, y, x + w, y + tr, tr);
+  ctx.lineTo(x + w, y + h - br);
+  ctx.arcTo(x + w, y + h, x + w - br, y + h, br);
+  ctx.lineTo(x + bl, y + h);
+  ctx.arcTo(x, y + h, x, y + h - bl, bl);
+  ctx.lineTo(x, y + tl);
+  ctx.arcTo(x, y, x + tl, y, tl);
+  ctx.closePath();
+}
+
+type Drawable = CanvasImageSource & { width?: number; height?: number };
+
+function imageSize(res: ImageResource): { w: number; h: number } {
+  const d = res.data as Drawable | undefined;
+  const w = (d && (d as HTMLImageElement).naturalWidth) || (d && d.width) || res.width || 1;
+  const h = (d && (d as HTMLImageElement).naturalHeight) || (d && d.height) || res.height || 1;
+  return { w: Math.max(1, w), h: Math.max(1, h) };
+}
+
+function drawImageCommand(ctx: CanvasRenderingContext2D, cmd: Extract<PaintCommand, { op: 'drawImage' }>, images: Record<string, ImageResource>): void {
+  const res = images[cmd.src];
+  const data = res?.data as Drawable | undefined;
+  if (!res || !data) return;
+  if (cmd.w <= 0 || cmd.h <= 0) return;
+  ctx.save();
+  if (cmd.radii) {
+    roundRectPath(ctx, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radii);
+    ctx.clip();
+  }
+  try {
+    if (cmd.fit === 'cover') {
+      const { w, h } = imageSize(res);
+      const scale = Math.max(cmd.w / w, cmd.h / h);
+      const sw = cmd.w / scale;
+      const sh = cmd.h / scale;
+      const sx = (w - sw) / 2;
+      const sy = (h - sh) / 2;
+      ctx.drawImage(data, sx, sy, sw, sh, cmd.x, cmd.y, cmd.w, cmd.h);
+    } else {
+      ctx.drawImage(data, cmd.x, cmd.y, cmd.w, cmd.h);
+    }
+  } catch {
+    // A broken image must never break the frame.
+  }
+  ctx.restore();
+}
+
+/**
+ * Execute paint commands. The caller sets the base transform (device pixel ratio
+ * and zoom) and translates by -scrollY before calling. pushTransform/popTransform
+ * are used by the engine for fixed-position boxes.
+ */
+export function executeCommands(ctx: CanvasRenderingContext2D, commands: PaintCommand[], images: Record<string, ImageResource>): void {
+  for (const cmd of commands) {
+    switch (cmd.op) {
+      case 'fillRect': {
+        if (cmd.w <= 0 || cmd.h <= 0) continue;
+        ctx.fillStyle = rgba(cmd.color);
+        if (cmd.radii) {
+          roundRectPath(ctx, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radii);
+          ctx.fill();
+        } else {
+          ctx.fillRect(cmd.x, cmd.y, cmd.w, cmd.h);
+        }
+        break;
+      }
+      case 'drawText': {
+        if (!cmd.text) continue;
+        ctx.font = cmd.font;
+        ctx.fillStyle = rgba(cmd.color);
+        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = 'left';
+        ctx.fillText(cmd.text, cmd.x, cmd.y);
+        break;
+      }
+      case 'drawImage':
+        drawImageCommand(ctx, cmd, images);
+        break;
+      case 'clip': {
+        ctx.save();
+        roundRectPath(ctx, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radii);
+        ctx.clip();
+        break;
+      }
+      case 'restore':
+        ctx.restore();
+        break;
+      case 'pushTransform':
+        ctx.save();
+        ctx.translate(cmd.dx, cmd.dy);
+        break;
+      case 'popTransform':
+        ctx.restore();
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+let measureCtx: CanvasRenderingContext2D | null = null;
+
+/** Measure text with the browser font stack using an offscreen canvas. */
+export function measureTextCanvas(text: string, font: string): number {
+  if (!measureCtx) {
+    const c = document.createElement('canvas');
+    c.width = 8;
+    c.height = 8;
+    measureCtx = c.getContext('2d');
+  }
+  if (!measureCtx) return text.length * 8;
+  try {
+    measureCtx.font = font;
+    return measureCtx.measureText(text).width;
+  } catch {
+    return text.length * 8;
+  }
+}

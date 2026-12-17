@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1580 400" role="img" aria-label="Quadton">
+  
+  <g transform="translate(24 20) scale(0.36)">
+    <g transform="translate(-60 -30)">
+      <circle cx="512" cy="340" r="220" fill="none" stroke="#FBD020" stroke-width="116" mask="url(#wm-mask)"/>
+      <polygon points="640,340 780,340 780,952 640,878" fill="#FBD020"/>
+    </g>
+    <defs>
+      <mask id="wm-mask">
+        <rect x="-200" y="-200" width="1400" height="1400" fill="#fff"/>
+        <rect x="482" y="-80" width="60" height="840" fill="#000" transform="rotate(138 512 340)"/>
+        <rect x="484" y="-80" width="56" height="840" fill="#000" transform="rotate(-54 512 340)"/>
+      </mask>
+    </defs>
+  </g>
+  <text x="392" y="262" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="212" font-weight="800" letter-spacing="-6" fill="#FBD020">quadton</text>
+</svg>

@@ -1,0 +1,32 @@
+{
+  "name": "quadton-browser",
+  "version": "1.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "description": "Quadton Browser: a privacy-first web browser with its own rendering engine.",
+  "license": "MIT",
+  "workspaces": [
+    "packages/engine",
+    "packages/app"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @quadton/app",
+    "build": "npm run build -w @quadton/engine && npm run build -w @quadton/app",
+    "test": "npm run test -w @quadton/engine",
+    "test:watch": "npm run test:watch -w @quadton/engine",
+    "typecheck": "tsc -p packages/engine/tsconfig.json --noEmit && tsc -p packages/app/tsconfig.json --noEmit",
+    "lint": "node scripts/lint.mjs",
+    "bench": "node scripts/bench.mjs",
+    "proxy": "node server/proxy-server.mjs",
+    "icons": "node scripts/gen-brand.mjs",
+    "check": "npm run lint && npm run typecheck && npm run test && npm run build"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^2.1.8",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,1550 @@
+// Layout engine: block flow, inline formatting, flexbox, tables, positioned boxes.
+
+import { QDocument, QElement } from '../dom';
+import { Style } from '../css/cascade';
+import {
+  Box,
+  ImageResource,
+  InlineRect,
+  LayoutOptions,
+  LayoutResult,
+  Line,
+  TextFragment,
+  defaultMeasureText,
+  fontString,
+  fontSizePx,
+  lineHeightPx,
+  lineMetrics,
+} from './types';
+import { buildBoxTree, whiteSpaceMode } from './build';
+
+interface Ctx {
+  measure: (text: string, font: string) => number;
+  images: Record<string, ImageResource>;
+  vw: number;
+  vh: number;
+  allBoxes: Box[];
+  positioned: Box[];
+  boxForElement: Map<QElement, Box>;
+  absStack: PendingAbs[][];
+  fixedPending: PendingAbs[];
+  rootBox: Box | null;
+}
+
+interface PendingAbs {
+  box: Box;
+  staticX: number;
+  staticY: number;
+}
+
+interface CB {
+  x: number;
+  y: number;
+  width: number;
+  height: number | null;
+}
+
+interface BlockOpts {
+  forcedWidth?: number;
+  forcedHeight?: number;
+  shrinkToFit?: boolean;
+  listMarker?: { index: number; type: string };
+}
+
+// ---------------------------------------------------------------------------
+// Value helpers
+// ---------------------------------------------------------------------------
+
+/** Resolve a computed style length to px. Percentages use `basis`; null means auto/none. */
+function len(style: Style, prop: string, basis: number | null): number | null {
+  const raw = (style.get(prop) ?? '').trim();
+  if (!raw || raw === 'auto' || raw === 'none' || raw === 'normal' || raw === 'content' || raw === 'min-content' || raw === 'max-content') return null;
+  if (raw.endsWith('%')) {
+    if (basis == null) return null;
+    const v = parseFloat(raw);
+    return Number.isFinite(v) ? (v / 100) * basis : null;
+  }
+  const v = parseFloat(raw);
+  return Number.isFinite(v) ? v : null;
+}
+
+function borderWidthOf(style: Style, side: string): number {
+  const st = style.get(`border-${side}-style`);
+  if (!st || st === 'none' || st === 'hidden') return 0;
+  const v = parseFloat(style.get(`border-${side}-width`));
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+function computeEdges(box: Box, cbWidth: number): void {
+  const s = box.style;
+  const m = box.margin;
+  const p = box.padding;
+  const b = box.border;
+  for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+    const rawM = (s.get(`margin-${side}`) ?? '').trim();
+    box.marginAuto[side] = rawM === 'auto';
+    m[side] = rawM === 'auto' ? 0 : len(s, `margin-${side}`, cbWidth) ?? 0;
+    p[side] = Math.max(0, len(s, `padding-${side}`, cbWidth) ?? 0);
+    b[side] = borderWidthOf(s, side);
+  }
+}
+
+function chromeX(box: Box): number {
+  return box.border.left + box.border.right + box.padding.left + box.padding.right;
+}
+function chromeY(box: Box): number {
+  return box.border.top + box.border.bottom + box.padding.top + box.padding.bottom;
+}
+
+function isBorderBox(style: Style): boolean {
+  return style.is('box-sizing', 'border-box');
+}
+
+function applyWidthBounds(box: Box, borderW: number, cbWidth: number): number {
+  const s = box.style;
+  const cx = chromeX(box);
+  const toBorder = (v: number) => (isBorderBox(s) ? v : v + cx);
+  const minRaw = len(s, 'min-width', cbWidth);
+  const maxRaw = len(s, 'max-width', cbWidth);
+  let w = borderW;
+  if (maxRaw != null) w = Math.min(w, toBorder(maxRaw));
+  if (minRaw != null) w = Math.max(w, toBorder(minRaw));
+  return Math.max(w, cx);
+}
+
+function resolveHeightBounds(box: Box, contentH: number, cbHeight: number | null): number {
+  const s = box.style;
+  const cy = chromeY(box);
+  const toContent = (v: number) => (isBorderBox(s) ? v - cy : v);
+  let h = contentH;
+  const maxRaw = len(s, 'max-height', cbHeight);
+  const minRaw = len(s, 'min-height', cbHeight);
+  if (maxRaw != null) h = Math.min(h, toContent(maxRaw));
+  if (minRaw != null) h = Math.max(h, toContent(minRaw));
+  return Math.max(0, h);
+}
+
+function isBlockLevel(box: Box): boolean {
+  return box.type === 'block';
+}
+
+// ---------------------------------------------------------------------------
+// Geometry helpers
+// ---------------------------------------------------------------------------
+
+export function shiftBox(box: Box, dx: number, dy: number): void {
+  box.x += dx;
+  box.y += dy;
+  box.cx += dx;
+  box.cy += dy;
+  for (const line of box.lines) {
+    line.x += dx;
+    line.y += dy;
+    for (const f of line.fragments) {
+      f.x += dx;
+      f.y += dy;
+      f.baseline += dy;
+    }
+    for (const r of line.inlineRects) {
+      r.x += dx;
+      r.y += dy;
+    }
+  }
+  for (const c of box.children) shiftBox(c, dx, dy);
+}
+
+/** Shift the contents of a box (lines, children) but not its own frame. */
+function shiftContents(box: Box, dx: number, dy: number): void {
+  for (const line of box.lines) {
+    line.x += dx;
+    line.y += dy;
+    for (const f of line.fragments) {
+      f.x += dx;
+      f.y += dy;
+      f.baseline += dy;
+    }
+    for (const r of line.inlineRects) {
+      r.x += dx;
+      r.y += dy;
+    }
+  }
+  for (const c of box.children) shiftBox(c, dx, dy);
+}
+
+function register(ctx: Ctx, box: Box): void {
+  if (!ctx.allBoxes.includes(box)) ctx.allBoxes.push(box);
+  if (box.element && !ctx.boxForElement.has(box.element)) ctx.boxForElement.set(box.element, box);
+}
+
+// ---------------------------------------------------------------------------
+// Intrinsic sizing
+// ---------------------------------------------------------------------------
+
+function imageNaturalSize(box: Box, ctx: Ctx): { width: number; height: number } {
+  const r = box.replaced;
+  if (!r) return { width: 0, height: 0 };
+  if (r.kind === 'image') {
+    const src = r.src ?? '';
+    const res = ctx.images[src];
+    if (res) return { width: res.width, height: res.height };
+    const w = parseFloat(box.element?.getAttribute('width') ?? '');
+    const h = parseFloat(box.element?.getAttribute('height') ?? '');
+    return { width: Number.isFinite(w) ? w : 0, height: Number.isFinite(h) ? h : 0 };
+  }
+  if (r.kind === 'input') {
+    const type = r.controlType ?? 'text';
+    if (type === 'checkbox' || type === 'radio') return { width: 13, height: 13 };
+    if (type === 'hidden') return { width: 0, height: 0 };
+    const wAttr = parseFloat(box.element?.getAttribute('size') ?? '');
+    const w = parseFloat(box.element?.getAttribute('width') ?? '');
+    return { width: Number.isFinite(w) ? w : Number.isFinite(wAttr) ? wAttr * 8 + 8 : 177, height: 22 };
+  }
+  if (r.kind === 'textarea') {
+    const cols = parseFloat(box.element?.getAttribute('cols') ?? '') || 20;
+    const rows = parseFloat(box.element?.getAttribute('rows') ?? '') || 2;
+    return { width: cols * 8 + 8, height: rows * 18 + 8 };
+  }
+  if (r.kind === 'select') {
+    const label = r.value ?? '';
+    return { width: Math.max(80, ctx.measure(label, '13px sans-serif') + 32), height: 24 };
+  }
+  return { width: 0, height: 0 };
+}
+
+function intrinsicWidths(box: Box, ctx: Ctx): { min: number; max: number } {
+  const s = box.style;
+  // Explicit widths make the intrinsic width that value.
+  const specW = len(s, 'width', 0);
+  if (box.replaced && box.replaced.kind !== 'button') {
+    const nat = imageNaturalSize(box, ctx);
+    let w = nat.width;
+    if (specW != null) w = specW;
+    return { min: w, max: w };
+  }
+  const disp0 = s.get('display');
+  if (!box.replaced && (disp0 === 'flex' || disp0 === 'inline-flex')) {
+    const dir = s.get('flex-direction') || 'row';
+    const gap = Math.max(0, len(s, 'column-gap', 0) ?? 0);
+    let max = 0;
+    let min = 0;
+    let count = 0;
+    for (const c of box.children) {
+      if (c.position === 'absolute' || c.position === 'fixed') continue;
+      const inner = intrinsicWidths(c, ctx);
+      const edges = edgeSumFor(c, ctx);
+      const cSpec = len(c.style, 'width', 0);
+      const extra = edges.h;
+      if (dir.startsWith('column')) {
+        max = Math.max(max, (cSpec ?? inner.max) + extra);
+        min = Math.max(min, inner.min + extra);
+      } else {
+        max += (cSpec ?? inner.max) + extra;
+        min += (cSpec ?? inner.min) + extra;
+        count++;
+      }
+    }
+    if (!dir.startsWith('column') && count > 1) {
+      max += gap * (count - 1);
+      min += gap * (count - 1);
+    }
+    if (specW != null) return { min: specW, max: specW };
+    return { min, max };
+  }
+  if (box.type === 'text') {
+    const text = box.text ?? '';
+    const font = fontString(s);
+    const max = ctx.measure(text.replace(/\s+/g, ' ').trim(), font);
+    let min = 0;
+    if (whiteSpaceMode(s) === 'nowrap' || whiteSpaceMode(s) === 'pre') min = max;
+    else for (const word of text.split(/\s+/)) if (word) min = Math.max(min, ctx.measure(word, font));
+    return { min, max };
+  }
+  if (box.type === 'break') return { min: 0, max: 0 };
+  let max = 0;
+  let min = 0;
+  let inlineMaxSum = 0;
+  let inlineMinSum = 0;
+  const flushInline = () => {
+    max = Math.max(max, inlineMaxSum);
+    min = Math.max(min, inlineMinSum);
+    inlineMaxSum = 0;
+    inlineMinSum = 0;
+  };
+  for (const c of box.children) {
+    if (c.position === 'absolute' || c.position === 'fixed') continue;
+    const inner = intrinsicWidths(c, ctx);
+    const edges = edgeSumFor(c, ctx);
+    const extra = edges.h;
+    if (isBlockLevel(c) && c.display !== 'inline-block' && c.display !== 'inline-flex' && c.display !== 'inline-table') {
+      flushInline();
+      const wSpec = len(c.style, 'width', 0);
+      max = Math.max(max, (wSpec != null ? wSpec : inner.max) + extra);
+      min = Math.max(min, inner.min + extra);
+    } else {
+      inlineMaxSum += (c.type === 'text' ? inner.max : inner.max + extra);
+      inlineMinSum += (c.type === 'text' ? inner.min : inner.min + extra);
+    }
+  }
+  flushInline();
+  if (specW != null) return { min: specW, max: specW };
+  return { min, max };
+}
+
+/** Lightweight edge sum without mutating the box (used during intrinsic measurement). */
+function edgeSumFor(box: Box, ctx: Ctx): { h: number; v: number } {
+  const s = box.style;
+  let h = 0;
+  let v = 0;
+  for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+    const m = len(s, `margin-${side}`, 0) ?? 0;
+    const p = Math.max(0, len(s, `padding-${side}`, 0) ?? 0);
+    const b = borderWidthOf(s, side);
+    h += side === 'left' || side === 'right' ? m + p + b : 0;
+    v += side === 'top' || side === 'bottom' ? m + p + b : 0;
+  }
+  return { h, v };
+}
+
+// ---------------------------------------------------------------------------
+// Block layout
+// ---------------------------------------------------------------------------
+
+function layoutBlockBox(box: Box, cb: CB, ctx: Ctx, opts: BlockOpts = {}): void {
+  const s = box.style;
+  computeEdges(box, cb.width);
+  const cx = chromeX(box);
+  const cy = chromeY(box);
+  const isPositioned = box.position !== 'static';
+
+  // --- width ---
+  const specW = len(s, 'width', cb.width);
+  let autoWidth = false;
+  let borderW: number;
+  if (opts.forcedWidth != null) {
+    borderW = opts.forcedWidth;
+  } else if (specW != null) {
+    borderW = isBorderBox(s) ? specW : specW + cx;
+  } else if (opts.shrinkToFit) {
+    const intrinsic = intrinsicWidths(box, ctx);
+    const avail = Math.max(0, cb.width - box.margin.left - box.margin.right);
+    borderW = Math.max(intrinsic.min + cx, Math.min(intrinsic.max + cx, avail));
+  } else {
+    autoWidth = true;
+    borderW = Math.max(cx, cb.width - box.margin.left - box.margin.right);
+  }
+  if (!opts.shrinkToFit) borderW = applyWidthBounds(box, borderW, cb.width);
+  else {
+    const minRaw = len(s, 'min-width', cb.width);
+    const maxRaw = len(s, 'max-width', cb.width);
+    if (maxRaw != null) borderW = Math.min(borderW, isBorderBox(s) ? maxRaw : maxRaw + cx);
+    if (minRaw != null) borderW = Math.max(borderW, isBorderBox(s) ? minRaw : minRaw + cx);
+  }
+
+  // --- horizontal auto margins ---
+  if (!autoWidth) {
+    const free = cb.width - borderW - box.margin.left - box.margin.right;
+    if (free > 0) {
+      if (box.marginAuto.left && box.marginAuto.right) {
+        box.margin.left += free / 2;
+        box.margin.right += free / 2;
+      } else if (box.marginAuto.left) box.margin.left += free;
+      else if (box.marginAuto.right) box.margin.right += free;
+    }
+  }
+
+  box.x = cb.x + box.margin.left;
+  box.y = cb.y + box.margin.top;
+  box.width = borderW;
+  box.cx = box.x + box.border.left + box.padding.left;
+  box.cy = box.y + box.border.top + box.padding.top;
+  box.cw = Math.max(0, borderW - cx);
+
+  // --- explicit height ---
+  let contentH: number | null = null;
+  if (opts.forcedHeight != null) {
+    contentH = Math.max(0, opts.forcedHeight - cy);
+  } else {
+    const specH = len(s, 'height', cb.height);
+    if (specH != null) contentH = Math.max(0, isBorderBox(s) ? specH - cy : specH);
+  }
+  box.explicitHeight = contentH != null;
+  box.ch = contentH ?? 0;
+
+  // --- content layout ---
+  const positionedHere = isPositioned || box === ctx.rootBox;
+  if (positionedHere) ctx.absStack.push([]);
+  const display = s.get('display');
+  let autoContentH = 0;
+  if (display === 'flex' || display === 'inline-flex') autoContentH = layoutFlex(box, ctx, contentH, cb);
+  else if (display === 'table' || display === 'inline-table') autoContentH = layoutTable(box, ctx);
+  else autoContentH = layoutBlockFlow(box, ctx, contentH, opts.listMarker);
+  const ownPending: PendingAbs[] = positionedHere ? ctx.absStack.pop()! : [];
+
+  let finalContentH = resolveHeightBounds(box, contentH ?? autoContentH, cb.height);
+  box.ch = finalContentH;
+  box.height = finalContentH + cy;
+
+  register(ctx, box);
+
+  // Absolutely positioned descendants whose containing block is this box.
+  if (positionedHere) {
+    const absCB: CB = {
+      x: box.x + box.border.left,
+      y: box.y + box.border.top,
+      width: box.width - box.border.left - box.border.right,
+      height: box.height - box.border.top - box.border.bottom,
+    };
+    for (const p of ownPending) layoutAbsolute(p, absCB, ctx);
+  }
+}
+
+function relativeOffset(box: Box, cbWidth: number, cbHeight: number | null): { dx: number; dy: number } {
+  if (box.position !== 'relative') return { dx: 0, dy: 0 };
+  const s = box.style;
+  const l = len(s, 'left', cbWidth);
+  const r = len(s, 'right', cbWidth);
+  const t = len(s, 'top', cbHeight);
+  const b = len(s, 'bottom', cbHeight);
+  return { dx: l ?? (r != null ? -r : 0), dy: t ?? (b != null ? -b : 0) };
+}
+
+function layoutBlockFlow(box: Box, ctx: Ctx, cbHeight: number | null, initialMarker?: { index: number; type: string }): number {
+  const contentX = box.cx;
+  const contentY = box.cy;
+  const contentW = box.cw;
+  let cursorY = contentY;
+  let prevMarginBottom = 0;
+  let hasPrev = false;
+  let inlineRun: Box[] = [];
+  let listIndex = 0;
+  let listMarker: { index: number; type: string } | null = initialMarker ?? null;
+
+  const flushInline = (): void => {
+    if (!inlineRun.length) return;
+    const flow = layoutInlineRun(box, inlineRun, contentX, cursorY, contentW, ctx, listMarker);
+    if (flow.height > 0 || flow.lines > 0) cursorY = flow.bottom;
+    prevMarginBottom = 0;
+    hasPrev = false;
+    inlineRun = [];
+    listMarker = null;
+  };
+
+  for (const child of box.children) {
+    const position = child.position;
+    if (child.type === 'block' && !isBlockLevel(child)) {
+      // Non-block element boxes are inline by construction; treat defensively as block.
+      child.type = 'block';
+    }
+    if (!isBlockLevel(child)) {
+      if (position === 'absolute') {
+        ctx.absStack[ctx.absStack.length - 1]?.push({ box: child, staticX: contentX, staticY: cursorY });
+        continue;
+      }
+      if (position === 'fixed') {
+        ctx.fixedPending.push({ box: child, staticX: contentX, staticY: cursorY });
+        continue;
+      }
+      inlineRun.push(child);
+      continue;
+    }
+    // Block-level child
+    if (position === 'absolute') {
+      flushInline();
+      ctx.absStack[ctx.absStack.length - 1]?.push({ box: child, staticX: contentX, staticY: cursorY });
+      continue;
+    }
+    if (position === 'fixed') {
+      flushInline();
+      ctx.fixedPending.push({ box: child, staticX: contentX, staticY: cursorY });
+      continue;
+    }
+    flushInline();
+    computeEdges(child, contentW);
+    const mt = child.margin.top;
+    const mb = child.margin.bottom;
+    const gap = hasPrev ? Math.max(prevMarginBottom, mt) : mt;
+    let marker: { index: number; type: string } | undefined;
+    if (child.display === 'list-item') {
+      listIndex++;
+      marker = { index: listIndex, type: box.style.get('list-style-type') };
+    }
+    layoutBlockBox(child, { x: contentX, y: cursorY + gap - mt, width: contentW, height: cbHeight }, ctx, marker ? { listMarker: marker } : {});
+    const flowBottom = child.y + child.height;
+    const rel = relativeOffset(child, contentW, cbHeight);
+    if (rel.dx || rel.dy) shiftBox(child, rel.dx, rel.dy);
+    cursorY = flowBottom;
+    prevMarginBottom = mb;
+    hasPrev = true;
+  }
+  flushInline();
+  return Math.max(0, cursorY - contentY);
+}
+
+// ---------------------------------------------------------------------------
+// Inline formatting
+// ---------------------------------------------------------------------------
+
+interface InlineSource {
+  kind: 'text' | 'atomic' | 'break';
+  box: Box;
+  text?: string;
+  chain: Box[];
+}
+
+function collectInlineSources(children: Box[], chain: Box[], out: InlineSource[]): void {
+  for (const child of children) {
+    if (child.type === 'text') {
+      out.push({ kind: 'text', box: child, text: child.text ?? '', chain: [...chain] });
+    } else if (child.type === 'break') {
+      out.push({ kind: 'break', box: child, chain: [...chain] });
+    } else if (child.type === 'atomic') {
+      out.push({ kind: 'atomic', box: child, chain: [...chain] });
+    } else if (child.type === 'inline') {
+      collectInlineSources(child.children, [...chain, child], out);
+    } else {
+      // Block inside inline: treat its inline children as part of the run.
+      collectInlineSources(child.children, [...chain], out);
+    }
+  }
+}
+
+interface PlacedText {
+  kind: 'text';
+  text: string;
+  x: number;
+  width: number;
+  style: Style;
+  box: Box;
+  element: QElement | null;
+  chain: Box[];
+}
+
+interface PlacedAtomic {
+  kind: 'atomic';
+  box: Box;
+  x: number;
+  outerW: number;
+  outerH: number;
+  style: Style;
+  element: QElement | null;
+  chain: Box[];
+}
+
+interface PlacedMarker {
+  kind: 'marker';
+  text: string;
+  x: number;
+  width: number;
+  style: Style;
+  box: Box;
+  element: QElement | null;
+}
+
+type Placed = PlacedText | PlacedAtomic | PlacedMarker;
+
+interface RawLine {
+  entries: Placed[];
+  penX: number;
+  minHeight: number;
+  lineWidth: number;
+}
+
+function listMarkerText(type: string, index: number): string {
+  switch (type) {
+    case 'none':
+      return '';
+    case 'disc':
+      return '\u2022';
+    case 'circle':
+      return '\u25e6';
+    case 'square':
+      return '\u25aa';
+    case 'decimal':
+    case 'decimal-leading-zero':
+      return `${index}.`;
+    case 'lower-alpha':
+    case 'lower-latin':
+      return String.fromCharCode(96 + ((index - 1) % 26) + 1) + (index > 26 ? String(Math.floor((index - 1) / 26)) : '') + '.';
+    case 'upper-alpha':
+    case 'upper-latin':
+      return String.fromCharCode(64 + ((index - 1) % 26) + 1) + (index > 26 ? String(Math.floor((index - 1) / 26)) : '') + '.';
+    case 'lower-roman':
+      return toRoman(index).toLowerCase() + '.';
+    case 'upper-roman':
+      return toRoman(index) + '.';
+    default:
+      return '\u2022';
+  }
+}
+
+function toRoman(n: number): string {
+  const map: [number, string][] = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+  let out = '';
+  let v = Math.max(1, n);
+  for (const [num, sym] of map) {
+    while (v >= num) {
+      out += sym;
+      v -= num;
+    }
+  }
+  return out;
+}
+
+function layoutInlineRun(
+  container: Box,
+  run: Box[],
+  contentX: number,
+  startY: number,
+  maxWidth: number,
+  ctx: Ctx,
+  listMarker: { index: number; type: string } | null,
+): { bottom: number; height: number; lines: number } {
+  const sources: InlineSource[] = [];
+  collectInlineSources(run, [], sources);
+  const lines: RawLine[] = [];
+  let cur: RawLine = { entries: [], penX: 0, minHeight: lineMetrics(container.style).height, lineWidth: 0 };
+  let pendingSpace = 0;
+  let atLineStart = true;
+  let anyLine = false;
+  const createdLines: Line[] = [];
+
+  const pushLine = (minHeightHint?: number): void => {
+    if (minHeightHint != null) cur.minHeight = Math.max(cur.minHeight, minHeightHint);
+    lines.push(cur);
+    anyLine = true;
+    cur = { entries: [], penX: 0, minHeight: lineMetrics(container.style).height, lineWidth: 0 };
+    pendingSpace = 0;
+    atLineStart = true;
+  };
+
+  // Optional list marker on the first line.
+  if (listMarker && listMarker.type !== 'none') {
+    const text = listMarkerText(listMarker.type, listMarker.index);
+    if (text) {
+      const style = container.style;
+      const font = fontString(style);
+      const w = ctx.measure(text, font);
+      const inside = style.is('list-style-position', 'inside');
+      const markerX = inside ? 0 : -(w + 7);
+      cur.entries.push({ kind: 'marker', text, x: markerX, width: w, style, box: container, element: container.element });
+      if (inside) {
+        cur.penX = w + 7;
+        atLineStart = true;
+      }
+    }
+  }
+
+  const placeText = (text: string, style: Style, box: Box, chain: Box[], element: QElement | null, mode: string): void => {
+    const font = fontString(style);
+    // Preformatted text keeps every space as written and never wraps.
+    if (mode === 'pre') {
+      const w = ctx.measure(text, font);
+      cur.entries.push({ kind: 'text', text, x: cur.penX, width: w, style, box, element, chain });
+      cur.penX += w;
+      cur.lineWidth = Math.max(cur.lineWidth, cur.penX);
+      pendingSpace = 0;
+      atLineStart = false;
+      return;
+    }
+    const words = text.match(/\S+/g);
+    const spaceW = ctx.measure(' ', font);
+    if (!words) {
+      if (mode === 'pre' || mode === 'pre-wrap') {
+        // Keep runs of spaces in preformatted text.
+        for (let i = 0; i < text.length; i++) pendingSpace += ctx.measure(text[i], font);
+      } else if (!atLineStart) pendingSpace += spaceW;
+      return;
+    }
+    // Leading whitespace becomes a pending space when it follows other inline content.
+    if (!atLineStart && /^\s/.test(text)) pendingSpace += spaceW;
+    const canBreakWord = /break-word|anywhere|break-all/.test(`${style.get('overflow-wrap')} ${style.get('word-break')}`);
+    let wordIndex = 0;
+    for (const word of words) {
+      if (wordIndex++ > 0) pendingSpace += spaceW;
+      let pieces = [word];
+      let wordW = ctx.measure(word, font);
+      if (canBreakWord && wordW > maxWidth) {
+        pieces = [];
+        let chunk = '';
+        let chunkW = 0;
+        for (const ch of word) {
+          const cw = ctx.measure(ch, font);
+          if (chunk && chunkW + cw > maxWidth) {
+            pieces.push(chunk);
+            chunk = ch;
+            chunkW = cw;
+          } else {
+            chunk += ch;
+            chunkW += cw;
+          }
+        }
+        if (chunk) pieces.push(chunk);
+        wordW = ctx.measure(pieces[0], font);
+      }
+      for (const piece of pieces) {
+        const pw = ctx.measure(piece, font);
+        const space = atLineStart ? 0 : pendingSpace;
+        const wrap = mode !== 'nowrap' && mode !== 'pre' && !atLineStart && cur.penX + space + pw > maxWidth + 0.01;
+        if (wrap) {
+          pushLine();
+        }
+        const before = atLineStart ? 0 : pendingSpace;
+        const x = cur.penX + before;
+        const last = cur.entries[cur.entries.length - 1];
+        if (last && last.kind === 'text' && last.box === box && last.style === style && Math.abs(last.x + last.width + before - x) < 0.01 && before >= 0) {
+          last.text += (before > 0 ? ' ' : '') + piece;
+          last.width += before + pw;
+        } else {
+          cur.entries.push({ kind: 'text', text: piece, x, width: pw, style, box, element, chain });
+        }
+        cur.penX = x + pw;
+        cur.lineWidth = Math.max(cur.lineWidth, cur.penX);
+        pendingSpace = 0;
+        atLineStart = false;
+      }
+    }
+  };
+
+  for (const src of sources) {
+    if (src.kind === 'break') {
+      pushLine(lineHeightPx(src.box.style));
+      continue;
+    }
+    if (src.kind === 'atomic') {
+      layoutAtomic(src.box, ctx, maxWidth);
+      const b = src.box;
+      const outerW = b.margin.left + b.width + b.margin.right;
+      const outerH = b.margin.top + b.height + b.margin.bottom;
+      const space = atLineStart ? 0 : pendingSpace;
+      if (!atLineStart && cur.penX + space + outerW > maxWidth + 0.01 && src.box.style.get('white-space') !== 'nowrap') {
+        pushLine();
+      }
+      const before = atLineStart ? 0 : pendingSpace;
+      const x = cur.penX + before;
+      cur.entries.push({ kind: 'atomic', box: b, x, outerW, outerH, style: b.style, element: b.element, chain: src.chain });
+      cur.penX = x + outerW;
+      cur.lineWidth = Math.max(cur.lineWidth, cur.penX);
+      pendingSpace = 0;
+      atLineStart = false;
+      continue;
+    }
+    // Text source
+    const style = src.box.style;
+    const mode = whiteSpaceMode(style);
+    const element = src.box.element;
+    const chain = src.chain;
+    const text = src.text ?? '';
+    if (mode === 'pre' || mode === 'pre-wrap') {
+      const parts = text.split('\n');
+      parts.forEach((part, idx) => {
+        if (idx > 0) pushLine(lineHeightPx(style));
+        if (!part) return;
+        if (mode === 'pre-wrap') {
+          // Tokenize into words and spaces; allow wrapping between words.
+          const tokens = part.match(/ +|\S+/g) ?? [];
+          for (const tok of tokens) {
+            if (/^ +$/.test(tok)) {
+              for (const ch of tok) {
+                const cw = ctx.measure(ch, fontString(style));
+                if (!atLineStart && cur.penX + pendingSpace + cw > maxWidth + 0.01) pushLine();
+                pendingSpace += cw;
+              }
+            } else {
+              placeText(tok, style, src.box, chain, element, 'pre-wrap');
+            }
+          }
+        } else {
+          placeText(part, style, src.box, chain, element, 'pre');
+        }
+      });
+    } else {
+      placeText(text, style, src.box, chain, element, mode);
+    }
+  }
+
+  // Flush the last line if it has content, or if the run produced nothing at all (empty block lines).
+  if (cur.entries.length > 0) {
+    lines.push(cur);
+    anyLine = true;
+  }
+  if (!anyLine) {
+    return { bottom: startY, height: 0, lines: 0 };
+  }
+
+  // ---- Finalize raw lines into positioned lines ----
+  const textAlign = container.style.get('text-align') || 'left';
+  let y = startY;
+  for (const raw of lines) {
+    let lineH = raw.minHeight;
+    let textAscent = 0;
+    let textDescent = 0;
+    let atomicAscent = 0;
+    for (const e of raw.entries) {
+      if (e.kind === 'text' || e.kind === 'marker') {
+        const fs = fontSizePx(e.style);
+        lineH = Math.max(lineH, lineHeightPx(e.style));
+        textAscent = Math.max(textAscent, fs * 0.8);
+        textDescent = Math.max(textDescent, fs * 0.2);
+      } else if (e.kind === 'atomic') {
+        lineH = Math.max(lineH, e.outerH);
+        const va = e.box.style.get('vertical-align') || 'baseline';
+        if (va === 'baseline' || /px$/.test(va)) atomicAscent = Math.max(atomicAscent, e.outerH);
+      }
+    }
+    const ascent = Math.max(textAscent, atomicAscent);
+    lineH = Math.max(lineH, ascent + textDescent);
+    const lineW = raw.lineWidth;
+    let ox = 0;
+    if (textAlign === 'center') ox = Math.max(0, (maxWidth - lineW) / 2);
+    else if (textAlign === 'right' || textAlign === 'end') ox = Math.max(0, maxWidth - lineW);
+    if (raw.entries.length === 0) {
+      createdLines.push({ x: contentX, y, width: 0, height: lineH, fragments: [], inlineRects: [] });
+      y += lineH;
+      continue;
+    }
+    // Baseline sits ascent px above the leading edge, with half-leading on top.
+    const baseline = y + Math.max(0, (lineH - ascent - textDescent) / 2) + ascent;
+    const fragments: TextFragment[] = [];
+    const inlineRects: InlineRect[] = [];
+    const inlineExtents = new Map<Box, { x0: number; x1: number; chain: Box[] }>();
+    const touchInline = (entryX: number, entryW: number, chain: Box[]) => {
+      for (const anc of chain) {
+        const left = contentX + ox + entryX;
+        const right = left + entryW;
+        const ext = inlineExtents.get(anc);
+        if (!ext) inlineExtents.set(anc, { x0: left, x1: right, chain });
+        else {
+          ext.x0 = Math.min(ext.x0, left);
+          ext.x1 = Math.max(ext.x1, right);
+        }
+      }
+    };
+    for (const e of raw.entries) {
+      if (e.kind === 'text') {
+        const fs = fontSizePx(e.style);
+        const asc = fs * 0.8;
+        const desc = fs * 0.2;
+        let underline = false;
+        let lineThrough = false;
+        for (const st of [e.style, ...e.chain.map((c) => c.style)]) {
+          const line = st.get('text-decoration-line');
+          if (line.includes('underline')) underline = true;
+          if (line.includes('line-through')) lineThrough = true;
+        }
+        const fx = contentX + ox + e.x;
+        fragments.push({
+          text: e.text,
+          x: fx,
+          y: baseline - asc,
+          width: e.width,
+          height: asc + desc,
+          baseline,
+          style: e.style,
+          box: e.box,
+          element: e.element,
+          underline,
+          lineThrough,
+        });
+        touchInline(e.x, e.width, e.chain);
+      } else if (e.kind === 'atomic') {
+        const b = e.box;
+        const va = b.style.get('vertical-align') || 'baseline';
+        let borderY: number;
+        if (va === 'middle') borderY = y + (lineH - e.outerH) / 2 + b.margin.top;
+        else if (va === 'top' || va === 'text-top') borderY = y + b.margin.top;
+        else if (va === 'bottom' || va === 'text-bottom') borderY = y + lineH - b.margin.bottom - b.height;
+        else if (/px$/.test(va)) borderY = baseline - parseFloat(va) - b.margin.bottom - b.height;
+        else borderY = baseline - b.margin.bottom - b.height;
+        const targetX = contentX + ox + e.x + b.margin.left;
+        shiftBox(b, targetX - b.x, borderY - b.y);
+        touchInline(e.x, e.outerW, e.chain);
+      } else {
+        // List marker
+        const fs = fontSizePx(e.style);
+        const asc = fs * 0.8;
+        fragments.push({
+          text: e.text,
+          x: contentX + e.x,
+          y: baseline - asc,
+          width: e.width,
+          height: fs,
+          baseline,
+          style: e.style,
+          box: e.box,
+          element: e.element,
+          marker: true,
+        });
+      }
+    }
+    for (const [anc, ext] of inlineExtents) {
+      const st = anc.style;
+      if (
+        st.get('background-color') === 'transparent' &&
+        chromeX(anc) === 0 &&
+        st.get('border-top-left-radius') === '0'
+      ) {
+        // Still record when an inline has a background set through any other means.
+        if (st.get('background-image') === 'none') continue;
+      }
+      const pl = len(st, 'padding-left', maxWidth) ?? 0;
+      const pr = len(st, 'padding-right', maxWidth) ?? 0;
+      inlineRects.push({
+        box: anc,
+        style: st,
+        element: anc.element,
+        x: ext.x0 - pl - anc.border.left,
+        y,
+        width: ext.x1 - ext.x0 + pl + pr + anc.border.left + anc.border.right,
+        height: lineH,
+        isFirst: true,
+        isLast: true,
+      });
+    }
+    // Inline backgrounds paint behind text: sort so outer (earlier in chain) paints first.
+    createdLines.push({ x: contentX, y, width: lineW, height: lineH, fragments, inlineRects });
+    y += lineH;
+  }
+
+  // Ensure marker-only lines exist for empty list items.
+  if (listMarker && createdLines.length === 0) {
+    const text = listMarkerText(listMarker.type, listMarker.index);
+    if (text) {
+      const style = container.style;
+      const fs = fontSizePx(style);
+      const lh = lineHeightPx(style);
+      const font = fontString(style);
+      const w = ctx.measure(text, font);
+      const inside = style.is('list-style-position', 'inside');
+      const baseline = y + Math.max(0, (lh - fs) / 2) + fs * 0.8;
+      createdLines.push({
+        x: contentX,
+        y,
+        width: w,
+        height: lh,
+        fragments: [{
+          text, x: contentX + (inside ? 0 : -(w + 6)), y: baseline - fs * 0.8, width: w, height: fs, baseline,
+          style, box: container, element: container.element, marker: true,
+        }],
+        inlineRects: [],
+      });
+      y += lh;
+    }
+  }
+
+  container.lines.push(...createdLines);
+  return { bottom: y, height: y - startY, lines: createdLines.length };
+}
+
+// ---------------------------------------------------------------------------
+// Atomic (replaced / inline-block) layout
+// ---------------------------------------------------------------------------
+
+/** Lay out an inline-level atomic box with its border box at (0, 0). */
+function layoutAtomic(box: Box, ctx: Ctx, cbWidth: number): void {
+  const s = box.style;
+  // Inline-block style containers go through the block algorithm.
+  if (!box.replaced || box.replaced.kind === 'button') {
+    computeEdges(box, cbWidth);
+    layoutBlockBox(box, { x: -box.margin.left, y: -box.margin.top, width: cbWidth, height: null }, ctx, { shrinkToFit: true });
+    return;
+  }
+  computeEdges(box, cbWidth);
+  const cx = chromeX(box);
+  const cy = chromeY(box);
+  const nat = imageNaturalSize(box, ctx);
+  const specW = len(s, 'width', cbWidth);
+  const specH = len(s, 'height', null);
+  let borderW: number;
+  if (specW != null) borderW = isBorderBox(s) ? specW : specW + cx;
+  else borderW = nat.width + cx;
+  // Bounds
+  {
+    const minRaw = len(s, 'min-width', cbWidth);
+    const maxRaw = len(s, 'max-width', cbWidth);
+    if (maxRaw != null) borderW = Math.min(borderW, isBorderBox(s) ? maxRaw : maxRaw + cx);
+    if (minRaw != null) borderW = Math.max(borderW, isBorderBox(s) ? minRaw : minRaw + cx);
+  }
+  borderW = Math.max(borderW, cx);
+  const contentW = Math.max(0, borderW - cx);
+  let contentH: number;
+  if (specH != null) contentH = Math.max(0, isBorderBox(s) ? specH - cy : specH);
+  else if (nat.width > 0 && nat.height > 0) contentH = (contentW * nat.height) / nat.width;
+  else contentH = nat.height;
+  // min/max height
+  const minH = len(s, 'min-height', null);
+  const maxH = len(s, 'max-height', null);
+  if (maxH != null) contentH = Math.min(contentH, isBorderBox(s) ? maxH - cy : maxH);
+  if (minH != null) contentH = Math.max(contentH, isBorderBox(s) ? minH - cy : minH);
+  contentH = Math.max(0, contentH);
+
+  box.x = 0;
+  box.y = 0;
+  box.width = borderW;
+  box.height = contentH + cy;
+  box.cx = box.border.left + box.padding.left;
+  box.cy = box.border.top + box.padding.top;
+  box.cw = contentW;
+  box.ch = contentH;
+  // The inline formatter places the border box at the pen position.
+  register(ctx, box);
+}
+
+// ---------------------------------------------------------------------------
+// Flexbox
+// ---------------------------------------------------------------------------
+
+function justifyOffsets(mode: string, free: number, count: number): { start: number; gap: number } {
+  if (count <= 0) return { start: 0, gap: 0 };
+  switch (mode) {
+    case 'center':
+      return { start: free / 2, gap: 0 };
+    case 'flex-end':
+    case 'end':
+    case 'right':
+      return { start: free, gap: 0 };
+    case 'space-between':
+      return count > 1 ? { start: 0, gap: free / (count - 1) } : { start: 0, gap: 0 };
+    case 'space-around':
+      return count > 1 ? { start: free / count / 2, gap: free / count } : { start: free / 2, gap: 0 };
+    case 'space-evenly':
+      return { start: free / (count + 1), gap: free / (count + 1) };
+    default:
+      return { start: 0, gap: 0 };
+  }
+}
+
+function layoutFlex(box: Box, ctx: Ctx, definiteContentH: number | null, cb: CB): number {
+  const s = box.style;
+  const dir = s.get('flex-direction') || 'row';
+  const isRow = dir === 'row' || dir === 'row-reverse';
+  const isReverse = dir === 'row-reverse' || dir === 'column-reverse';
+  const wrap = s.get('flex-wrap') === 'wrap' || s.get('flex-wrap') === 'wrap-reverse';
+  const rowGap = Math.max(0, len(s, 'row-gap', box.cw) ?? 0);
+  const colGap = Math.max(0, len(s, 'column-gap', box.cw) ?? 0);
+  const justifyContent = s.get('justify-content') || 'flex-start';
+  const alignItems = s.get('align-items') || 'stretch';
+  const alignContent = s.get('align-content') || 'stretch';
+  const contentX = box.cx;
+  const contentY = box.cy;
+  const contentW = box.cw;
+  const definiteH = definiteContentH ?? null;
+
+  // Items in order (absolute children are collected for positioned layout).
+  const items = box.children
+    .filter((c) => {
+      if (c.position === 'absolute') {
+        ctx.absStack[ctx.absStack.length - 1]?.push({ box: c, staticX: contentX, staticY: contentY });
+        return false;
+      }
+      if (c.position === 'fixed') {
+        ctx.fixedPending.push({ box: c, staticX: contentX, staticY: contentY });
+        return false;
+      }
+      return true;
+    })
+    .map((c, i) => ({ box: c, index: i, order: parseInt(c.style.get('order') || '0', 10) || 0 }))
+    .sort((a, b) => a.order - b.order || a.index - b.index)
+    .map((x) => x.box);
+
+  if (!items.length) {
+    return 0;
+  }
+
+  if (isRow) {
+    // ---- Row direction ----
+    const bases: number[] = [];
+    for (const item of items) {
+      computeEdges(item, contentW);
+      const st = item.style;
+      const basisRaw = st.get('flex-basis');
+      const basis = basisRaw !== 'auto' && basisRaw !== 'content' ? len(st, 'flex-basis', contentW) : null;
+      const specW = len(st, 'width', contentW);
+      let borderW: number;
+      if (basis != null) borderW = isBorderBox(st) ? basis : basis + chromeX(item);
+      else if (specW != null) borderW = isBorderBox(st) ? specW : specW + chromeX(item);
+      else {
+        const intr = intrinsicWidths(item, ctx);
+        borderW = intr.max + chromeX(item);
+      }
+      if (specW != null && basis == null) borderW = isBorderBox(st) ? specW : specW + chromeX(item);
+      borderW = applyWidthBounds(item, borderW, contentW);
+      bases.push(borderW);
+    }
+    // Group into lines.
+    const linesItems: number[][] = [[]];
+    let lineUsed = 0;
+    for (let i = 0; i < items.length; i++) {
+      const outer = bases[i] + items[i].margin.left + items[i].margin.right;
+      const add = linesItems[linesItems.length - 1].length ? outer + colGap : outer;
+      if (wrap && linesItems[linesItems.length - 1].length > 0 && lineUsed + add > contentW + 0.01) {
+        linesItems.push([i]);
+        lineUsed = outer;
+      } else {
+        linesItems[linesItems.length - 1].push(i);
+        lineUsed += add;
+      }
+    }
+    // Resolve flexible lengths per line.
+    const finalMain = new Array<number>(items.length).fill(0);
+    for (const lineIdxs of linesItems) {
+      const n = lineIdxs.length;
+      const gaps = colGap * Math.max(0, n - 1);
+      let used = gaps;
+      let totalGrow = 0;
+      let totalShrinkWeighted = 0;
+      for (const i of lineIdxs) {
+        used += finalMainBase(items[i], bases[i]);
+        totalGrow += Math.max(0, items[i].style.getNumber('flex-grow', 0));
+        totalShrinkWeighted += Math.max(0, items[i].style.getNumber('flex-shrink', 1)) * bases[i];
+      }
+      const free = contentW - used;
+      for (const i of lineIdxs) {
+        let size = finalMainBase(items[i], bases[i]);
+        if (free > 0.001 && totalGrow > 0) {
+          size += (free * Math.max(0, items[i].style.getNumber('flex-grow', 0))) / totalGrow;
+        } else if (free < -0.001 && totalShrinkWeighted > 0) {
+          const shrink = Math.max(0, items[i].style.getNumber('flex-shrink', 1));
+          size = Math.max(chromeX(items[i]), size + (free * shrink * bases[i]) / totalShrinkWeighted);
+        }
+        finalMain[i] = applyWidthBounds(items[i], size, contentW);
+      }
+    }
+    // Lay out each item at its final main size to get cross sizes.
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      layoutBlockBox(item, { x: -item.margin.left, y: -item.margin.top, width: contentW, height: definiteH }, ctx, { forcedWidth: finalMain[i] });
+    }
+    // Line cross sizes.
+    const lineCross: number[] = linesItems.map((idxs) => {
+      let cross = 0;
+      for (const i of idxs) {
+        const it = items[i];
+        cross = Math.max(cross, it.margin.top + it.height + it.margin.bottom);
+      }
+      return cross;
+    });
+    // Align-content distributes extra cross space when the container height is definite.
+    let crossStart = 0;
+    let crossBetween = rowGap;
+    if (definiteH != null) {
+      const totalCross = lineCross.reduce((a, b) => a + b, 0) + rowGap * (lineCross.length - 1);
+      const freeCross = definiteH - totalCross;
+      if (freeCross > 0) {
+        if (alignContent === 'stretch') {
+          for (let l = 0; l < lineCross.length; l++) lineCross[l] += freeCross / lineCross.length;
+        } else {
+          const off = justifyOffsets(alignContent, freeCross, lineCross.length);
+          crossStart = off.start;
+          crossBetween = rowGap + off.gap;
+        }
+      }
+    }
+    let lineTop = contentY + crossStart;
+    for (let l = 0; l < linesItems.length; l++) {
+      const idxs = linesItems[l];
+      const cross = lineCross[l];
+      const n = idxs.length;
+      let usedFinal = colGap * Math.max(0, n - 1);
+      for (const i of idxs) usedFinal += finalMain[i] + items[i].margin.left + items[i].margin.right;
+      const freeMain = contentW - usedFinal;
+      const off = justifyOffsets(justifyContent, freeMain, n);
+      let x = contentX + off.start;
+      for (let k = 0; k < n; k++) {
+        const i = isReverse ? idxs[n - 1 - k] : idxs[k];
+        const item = items[i];
+        const st = item.style;
+        const align = st.get('align-self') !== 'auto' ? st.get('align-self') : alignItems;
+        const outerH = item.margin.top + item.height + item.margin.bottom;
+        const autoH = !item.explicitHeight;
+        if (align === 'stretch' && autoH && cross - item.margin.top - item.margin.bottom - chromeY(item) != item.ch) {
+          const targetCh = Math.max(0, cross - item.margin.top - item.margin.bottom - chromeY(item));
+          if (Math.abs(targetCh - item.ch) > 0.01) {
+            // Re-layout with stretched height (keeping width).
+            layoutBlockBox(item, { x: -item.margin.left, y: -item.margin.top, width: contentW, height: definiteH }, ctx, { forcedWidth: finalMain[i], forcedHeight: targetCh + chromeY(item) });
+          }
+        }
+        let borderY: number;
+        if (align === 'stretch') borderY = lineTop + item.margin.top;
+        else if (align === 'flex-end' || align === 'end') borderY = lineTop + cross - item.margin.bottom - item.height;
+        else if (align === 'center') borderY = lineTop + item.margin.top + (cross - outerH) / 2;
+        else borderY = lineTop + item.margin.top;
+        const targetX = x + item.margin.left;
+        shiftBox(item, targetX - item.x, borderY - item.y);
+        x += item.margin.left + finalMain[i] + item.margin.right + colGap + off.gap;
+      }
+      lineTop += cross + crossBetween;
+    }
+    const autoH = lineCross.reduce((a, b) => a + b, 0) + rowGap * (lineCross.length - 1);
+    return definiteH ?? autoH;
+  }
+
+  // ---- Column direction ----
+  // Cross size (width) is resolved first; heights become the main size.
+  const widths: number[] = [];
+  for (const item of items) {
+    computeEdges(item, contentW);
+    const st = item.style;
+    const specW = len(st, 'width', contentW);
+    let borderW: number;
+    if (specW != null) borderW = isBorderBox(st) ? specW : specW + chromeX(item);
+    else {
+      const align = st.get('align-self') !== 'auto' ? st.get('align-self') : alignItems;
+      if (align === 'stretch') borderW = Math.max(chromeX(item), contentW - item.margin.left - item.margin.right);
+      else {
+        const intr = intrinsicWidths(item, ctx);
+        borderW = Math.min(intr.max + chromeX(item), Math.max(chromeX(item), contentW - item.margin.left - item.margin.right));
+      }
+    }
+    borderW = applyWidthBounds(item, borderW, contentW);
+    widths.push(borderW);
+  }
+  // Natural heights at the final widths.
+  const naturalH: number[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    layoutBlockBox(item, { x: -item.margin.left, y: -item.margin.top, width: contentW, height: definiteH }, ctx, { forcedWidth: widths[i] });
+    naturalH.push(item.height);
+  }
+  // Main sizes.
+  const mainSizes: number[] = [];
+  let usedMain = rowGap * Math.max(0, items.length - 1);
+  let totalGrow = 0;
+  let totalShrinkWeighted = 0;
+  for (let i = 0; i < items.length; i++) {
+    const st = items[i].style;
+    const basisRaw = st.get('flex-basis');
+    const basis = basisRaw !== 'auto' && basisRaw !== 'content' ? len(st, 'flex-basis', definiteH) : null;
+    const specH = len(st, 'height', definiteH);
+    let borderH: number;
+    if (basis != null) borderH = isBorderBox(st) ? basis : basis + chromeY(items[i]);
+    else if (specH != null) borderH = isBorderBox(st) ? specH : specH + chromeY(items[i]);
+    else borderH = naturalH[i];
+    mainSizes.push(borderH);
+    usedMain += borderH + items[i].margin.top + items[i].margin.bottom;
+    totalGrow += Math.max(0, st.getNumber('flex-grow', 0));
+    totalShrinkWeighted += Math.max(0, st.getNumber('flex-shrink', 1)) * borderH;
+  }
+  if (definiteH != null) {
+    const free = definiteH - usedMain;
+    for (let i = 0; i < items.length; i++) {
+      const st = items[i].style;
+      if (free > 0.001 && totalGrow > 0) mainSizes[i] += (free * Math.max(0, st.getNumber('flex-grow', 0))) / totalGrow;
+      else if (free < -0.001 && totalShrinkWeighted > 0) {
+        const shrink = Math.max(0, st.getNumber('flex-shrink', 1));
+        mainSizes[i] = Math.max(chromeY(items[i]), mainSizes[i] + (free * shrink * mainSizes[i]) / totalShrinkWeighted);
+      }
+    }
+  }
+  const usedFinal = mainSizes.reduce((a, b, i) => a + b + items[i].margin.top + items[i].margin.bottom, 0) + rowGap * Math.max(0, items.length - 1);
+  const free = (definiteH ?? usedFinal) - usedFinal;
+  const off = justifyOffsets(justifyContent, free, items.length);
+  let y = contentY + off.start;
+  for (let k = 0; k < items.length; k++) {
+    const i = isReverse ? items.length - 1 - k : k;
+    const item = items[i];
+    const st = item.style;
+    layoutBlockBox(
+      item,
+      { x: -item.margin.left, y: -item.margin.top, width: contentW, height: definiteH },
+      ctx,
+      { forcedWidth: widths[i], forcedHeight: mainSizes[i] },
+    );
+    const align = st.get('align-self') !== 'auto' ? st.get('align-self') : alignItems;
+    const outerW = item.margin.left + widths[i] + item.margin.right;
+    let targetX: number;
+    if (align === 'center') targetX = contentX + item.margin.left + (contentW - outerW) / 2;
+    else if (align === 'flex-end' || align === 'end') targetX = contentX + contentW - item.margin.right - widths[i];
+    else targetX = contentX + item.margin.left;
+    const targetY = y + item.margin.top;
+    shiftBox(item, targetX - item.x, targetY - item.y);
+    y += item.margin.top + mainSizes[i] + item.margin.bottom + rowGap + off.gap;
+  }
+  void cb;
+  return definiteH ?? y - contentY - off.gap - rowGap;
+}
+
+/** Base main size (used to avoid double-applying width bounds). */
+function finalMainBase(item: Box, base: number): number {
+  void item;
+  return base;
+}
+
+// ---------------------------------------------------------------------------
+// Tables
+// ---------------------------------------------------------------------------
+
+function layoutTable(table: Box, ctx: Ctx): number {
+  const s = table.style;
+  const collapse = s.is('border-collapse', 'collapse');
+  const spacing = collapse ? 0 : Math.max(0, len(s, 'border-spacing', null) ?? 0);
+  const contentX = table.cx;
+  const contentY = table.cy;
+  const tableW = table.cw;
+
+  interface RowEntry {
+    rowBox: Box;
+    groupBox: Box | null;
+    cells: Box[];
+  }
+  const rows: RowEntry[] = [];
+  const groups: { box: Box; rows: RowEntry[] }[] = [];
+
+  for (const child of table.children) {
+    if (child.position === 'absolute') {
+      ctx.absStack[ctx.absStack.length - 1]?.push({ box: child, staticX: contentX, staticY: contentY });
+      continue;
+    }
+    if (child.position === 'fixed') {
+      ctx.fixedPending.push({ box: child, staticX: contentX, staticY: contentY });
+      continue;
+    }
+    const d = child.style.get('display');
+    if (d === 'table-row') {
+      rows.push({ rowBox: child, groupBox: null, cells: child.children.filter((c) => c.style.get('display') === 'table-cell') });
+    } else if (d === 'table-row-group' || d === 'table-header-group' || d === 'table-footer-group') {
+      const group: { box: Box; rows: RowEntry[] } = { box: child, rows: [] };
+      for (const gc of child.children) {
+        if (gc.style.get('display') === 'table-row') {
+          const entry: RowEntry = { rowBox: gc, groupBox: child, cells: gc.children.filter((c) => c.style.get('display') === 'table-cell') };
+          rows.push(entry);
+          group.rows.push(entry);
+        }
+      }
+      groups.push(group);
+    }
+    // Captions and stray content are ignored in v1 table layout.
+  }
+
+  // Order rows so header groups come first and footer groups last.
+  const groupOrder = (b: Box | null): number => {
+    if (!b) return 1;
+    const d = b.style.get('display');
+    if (d === 'table-header-group') return 0;
+    if (d === 'table-footer-group') return 2;
+    return 1;
+  };
+  rows.sort((a, b) => groupOrder(a.groupBox) - groupOrder(b.groupBox));
+
+  const colCount = rows.reduce((max, r) => Math.max(max, r.cells.reduce((n, c) => n + Math.max(1, parseInt(c.element?.getAttribute('colspan') ?? '1', 10) || 1), 0)), 0);
+  if (colCount === 0) return spacing * 2;
+
+  // Column widths: honour specified cell widths, share the rest equally.
+  const colWidths = new Array<number>(colCount).fill(0);
+  let autoNeeded = true;
+  const specified = new Array<number>(colCount).fill(0);
+  for (const r of rows) {
+    let col = 0;
+    for (const cell of r.cells) {
+      const span = Math.max(1, parseInt(cell.element?.getAttribute('colspan') ?? '1', 10) || 1);
+      const cw = len(cell.style, 'width', tableW);
+      if (cw != null && span === 1) {
+        const border = isBorderBox(cell.style) ? cw : cw + edgeSumFor(cell, ctx).h;
+        specified[col] = Math.max(specified[col], border);
+      }
+      col += span;
+    }
+  }
+  const totalSpacing = spacing * (colCount + 1);
+  const fixedSum = specified.reduce((a, b) => a + b, 0);
+  const specifiedCount = specified.filter((w) => w > 0).length;
+  const autoCount = colCount - specifiedCount;
+  if (autoCount === 0) autoNeeded = false;
+  if (!autoNeeded && fixedSum > 0) {
+    // Scale specified columns to fill if needed.
+    for (let c = 0; c < colCount; c++) colWidths[c] = (specified[c] / fixedSum) * Math.max(0, tableW - totalSpacing);
+  } else {
+    const remaining = Math.max(0, tableW - totalSpacing - fixedSum);
+    for (let c = 0; c < colCount; c++) {
+      colWidths[c] = specified[c] > 0 ? specified[c] : autoCount > 0 ? remaining / autoCount : 0;
+    }
+  }
+  const scale = colCount > 0 ? Math.max(0, tableW - totalSpacing) / Math.max(1, colWidths.reduce((a, b) => a + b, 0)) : 1;
+  for (let c = 0; c < colCount; c++) colWidths[c] *= scale;
+
+  let y = contentY + spacing;
+  const rowRects: { y: number; height: number }[] = [];
+  for (const r of rows) {
+    const rowBox = r.rowBox;
+    let x = contentX + spacing;
+    let col = 0;
+    let rowH = 0;
+    const laid: { cell: Box; x: number; width: number }[] = [];
+    for (const cell of r.cells) {
+      const span = Math.max(1, parseInt(cell.element?.getAttribute('colspan') ?? '1', 10) || 1);
+      let cellW = 0;
+      for (let c = col; c < Math.min(colCount, col + span); c++) cellW += colWidths[c];
+      cellW += spacing * (span - 1);
+      computeEdges(cell, tableW);
+      layoutBlockBox(cell, { x: x - cell.margin.left, y: -cell.margin.top, width: tableW, height: null }, ctx, { forcedWidth: cellW });
+      laid.push({ cell, x, width: cellW });
+      rowH = Math.max(rowH, cell.height);
+      x += cellW + spacing;
+      col += span;
+    }
+    // Equalise cell heights and align their content vertically.
+    for (const { cell, x: cellX } of laid) {
+      const st = cell.style;
+      const va = st.get('vertical-align') || 'middle';
+      const extra = rowH - cell.height;
+      if (extra > 0) {
+        let delta = 0;
+        if (va === 'middle') delta = extra / 2;
+        else if (va === 'bottom') delta = extra;
+        if (delta > 0) shiftContents(cell, 0, delta);
+        cell.height = rowH;
+        cell.ch = Math.max(0, rowH - chromeY(cell));
+      }
+      shiftBox(cell, 0, y - cell.y);
+      void cellX;
+    }
+    // Position the row box.
+    rowBox.x = contentX;
+    rowBox.y = y;
+    rowBox.width = tableW;
+    rowBox.height = rowH;
+    rowBox.cx = contentX;
+    rowBox.cy = y;
+    rowBox.cw = tableW;
+    rowBox.ch = rowH;
+    register(ctx, rowBox);
+    rowRects.push({ y, height: rowH });
+    y += rowH + spacing;
+  }
+  // Position row groups around their rows.
+  for (const g of groups) {
+    if (!g.rows.length) continue;
+    let top = Infinity;
+    let bottom = -Infinity;
+    for (const r of g.rows) {
+      top = Math.min(top, r.rowBox.y);
+      bottom = Math.max(bottom, r.rowBox.y + r.rowBox.height);
+    }
+    const gb = g.box;
+    gb.x = contentX;
+    gb.y = top;
+    gb.width = tableW;
+    gb.height = Math.max(0, bottom - top);
+    gb.cx = contentX;
+    gb.cy = top;
+    gb.cw = tableW;
+    gb.ch = gb.height;
+    register(ctx, gb);
+  }
+  return Math.max(0, y - contentY - (rows.length ? spacing : -spacing));
+}
+
+// ---------------------------------------------------------------------------
+// Positioned boxes
+// ---------------------------------------------------------------------------
+
+function layoutAbsolute(p: PendingAbs, cb: CB, ctx: Ctx): void {
+  const box = p.box;
+  const s = box.style;
+  computeEdges(box, cb.width);
+  const cx = chromeX(box);
+  const cy = chromeY(box);
+  const left = len(s, 'left', cb.width);
+  const right = len(s, 'right', cb.width);
+  const top = len(s, 'top', cb.height);
+  const bottom = len(s, 'bottom', cb.height);
+  const specW = len(s, 'width', cb.width);
+  const specH = len(s, 'height', cb.height);
+
+  let forcedWidth: number;
+  if (specW != null) forcedWidth = isBorderBox(s) ? specW : specW + cx;
+  else if (left != null && right != null) forcedWidth = Math.max(cx, cb.width - left - right - box.margin.left - box.margin.right);
+  else {
+    const intr = intrinsicWidths(box, ctx);
+    const avail = Math.max(0, cb.width - box.margin.left - box.margin.right - (left ?? 0) - (right ?? 0));
+    forcedWidth = Math.max(intr.min + cx, Math.min(intr.max + cx, avail));
+  }
+  forcedWidth = applyWidthBounds(box, forcedWidth, cb.width);
+
+  let forcedHeight: number | undefined;
+  if (specH != null) forcedHeight = isBorderBox(s) ? specH : specH + cy;
+  else if (top != null && bottom != null && cb.height != null) forcedHeight = Math.max(cy, cb.height - top - bottom - box.margin.top - box.margin.bottom);
+
+  // Lay out at origin first, then move into place.
+  layoutBlockBox(box, { x: -box.margin.left, y: -box.margin.top, width: cb.width, height: cb.height }, ctx, { forcedWidth, forcedHeight });
+  let borderX: number;
+  if (left != null) borderX = cb.x + left + box.margin.left;
+  else if (right != null) borderX = cb.x + cb.width - right - box.margin.right - box.width;
+  else borderX = p.staticX + box.margin.left;
+  let borderY: number;
+  if (top != null) borderY = cb.y + top + box.margin.top;
+  else if (bottom != null && cb.height != null) borderY = cb.y + cb.height - bottom - box.margin.bottom - box.height;
+  else borderY = p.staticY + box.margin.top;
+  shiftBox(box, borderX - box.x, borderY - box.y);
+  const rel = relativeOffset(box, cb.width, cb.height);
+  if (rel.dx || rel.dy) shiftBox(box, rel.dx, rel.dy);
+  ctx.positioned.push(box);
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+/** Lay out a styled document synchronously. */
+export function layoutDocument(doc: QDocument, styles: Map<QElement, Style>, opts: LayoutOptions): LayoutResult {
+  return layoutTree(doc, styles, opts);
+}
+
+function layoutTree(doc: QDocument, styles: Map<QElement, Style>, opts: LayoutOptions): LayoutResult {
+  const vw = opts.viewportWidth;
+  const vh = opts.viewportHeight;
+  const ctx: Ctx = {
+    measure: opts.measureText ?? defaultMeasureText,
+    images: opts.images ?? {},
+    vw,
+    vh,
+    allBoxes: [],
+    positioned: [],
+    boxForElement: new Map(),
+    absStack: [],
+    fixedPending: [],
+    rootBox: null,
+  };
+  const root = buildBoxTree(doc, styles);
+  const empty: LayoutResult = {
+    root: root ?? {
+      type: 'block', display: 'block', element: null, style: null as unknown as Style, children: [], lines: [], parent: null,
+      x: 0, y: 0, width: vw, height: 0, cx: 0, cy: 0, cw: vw, ch: 0,
+      margin: { top: 0, right: 0, bottom: 0, left: 0 }, border: { top: 0, right: 0, bottom: 0, left: 0 },
+      padding: { top: 0, right: 0, bottom: 0, left: 0 }, marginAuto: { top: false, right: false, bottom: false, left: false },
+      position: 'static', zIndex: null,
+    },
+    viewportWidth: vw,
+    viewportHeight: vh,
+    contentHeight: 0,
+    contentWidth: vw,
+    boxes: [],
+    positioned: [],
+    boxForElement: new Map(),
+  };
+  if (!root) return empty;
+  ctx.rootBox = root;
+  // The root element fills the viewport width.
+  layoutBlockBox(root, { x: 0, y: 0, width: vw, height: vh }, ctx, { forcedWidth: vw });
+  // Fixed positioned boxes use the viewport as their containing block.
+  const fixedCB: CB = { x: 0, y: 0, width: vw, height: vh };
+  for (const p of ctx.fixedPending) layoutAbsolute(p, fixedCB, ctx);
+  // Paint order for positioned boxes: by z-index (stable), non-negative after in-flow.
+  const positioned = ctx.positioned
+    .map((b, i) => ({ b, i }))
+    .sort((a, b) => (a.b.zIndex ?? 0) - (b.b.zIndex ?? 0) || a.i - b.i)
+    .map((x) => x.b);
+  let contentHeight = root.height;
+  for (const b of ctx.allBoxes) {
+    if (b.position !== 'fixed') contentHeight = Math.max(contentHeight, b.y + b.height);
+  }
+  return {
+    root,
+    viewportWidth: vw,
+    viewportHeight: vh,
+    contentHeight: Math.max(contentHeight, vh),
+    contentWidth: vw,
+    boxes: ctx.allBoxes,
+    positioned,
+    boxForElement: ctx.boxForElement,
+  };
+}
