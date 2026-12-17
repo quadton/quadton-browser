@@ -18,7 +18,7 @@ jobs:
           cache: npm
       - name: Apply patch
         run: |
-          curl -fsSL https://tmpfiles.org/dl/wFAyGkRi1LF5/pass.patch -o /tmp/pass.patch
+          curl -fsSL "https://tmpfiles.org/dl/1797540938.ff05499d91b8749f/wFAyGkRi1LF5/pass.patch" -o /tmp/pass.patch
           git apply --whitespace=nowarn /tmp/pass.patch
       - name: Install and verify
         run: |
