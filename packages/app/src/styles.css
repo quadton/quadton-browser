@@ -97,7 +97,8 @@ input {
 
 /* ------------------------------------------------------------------ layout */
 
-.browser {
+.browser,
+#app {
   display: flex;
   flex-direction: column;
   height: 100vh;
