@@ -1476,19 +1476,23 @@ function layoutGrid(box: Box, ctx: Ctx, definiteContentH: number | null, cb: CB)
   const parseSpan = (raw: string, lineCount: number): { start: number | null; span: number } => {
     const v = raw.trim().toLowerCase();
     if (!v || v === 'auto') return { start: null, span: 1 };
-    const sp = /^span\s+(\d+)/.exec(v);
-    if (sp) return { start: null, span: Math.max(1, parseInt(sp[1], 10)) };
     const parts = v.split('/').map((x) => x.trim());
-    const num = (x: string): number | null => (/^\d+$/.test(x) ? parseInt(x, 10) : null);
-    const a = num(parts[0] || '');
-    if (a != null) {
-      if (parts.length > 1) {
-        const b = num(parts[1]);
-        if (b != null) return { start: Math.max(0, a - 1), span: Math.max(1, b - a) };
+    let start: number | null = null;
+    let end: number | null = null;
+    let span = 1;
+    for (const part of parts) {
+      if (!part || part === 'auto') continue;
+      const sp = /^span\s+(\d+)/.exec(part);
+      if (sp) { span = Math.max(1, parseInt(sp[1], 10)); continue; }
+      if (/^-?\d+$/.test(part)) {
+        const n = parseInt(part, 10);
+        const line = n < 0 ? Math.max(1, lineCount + 1 + n) : n;
+        if (start == null) start = Math.max(0, line - 1);
+        else end = Math.max(1, line - 1);
       }
-      return { start: Math.max(0, a - 1), span: 1 };
     }
-    return { start: null, span: 1 };
+    if (end != null && start != null) span = Math.max(1, end - start);
+    return { start, span };
   };
   for (const item of items) {
     const ga = (item.style.get('grid-area') || 'auto').trim();
@@ -1512,16 +1516,16 @@ function layoutGrid(box: Box, ctx: Ctx, definiteContentH: number | null, cb: CB)
       }
     }
     if (!p) {
-      // grid-column / grid-row longhands (auto-placement uses these starts).
+      // grid-column / grid-row (auto-placement uses these starts and spans).
       const gc = parseSpan(item.style.get('grid-column') || 'auto', cols);
       const gr = parseSpan(item.style.get('grid-row') || 'auto', 1);
-      if (gc.start != null || gr.start != null) {
-        p = { item, r: gr.start ?? 0, c: Math.min(cols - 1, gc.start ?? 0), rs: gr.span, cs: Math.min(cols, gc.span), explicit: false };
+      if (gc.start != null || gr.start != null || gc.span > 1 || gr.span > 1) {
+        p = { item, r: gr.start ?? -1, c: gc.start != null ? Math.min(cols - 1, gc.start) : -1, rs: gr.span, cs: Math.min(cols, gc.span), explicit: false };
       }
     }
     if (p) {
-      if (p.c + p.cs > cols) p.cs = Math.max(1, cols - p.c);
-      mark(p);
+      if (p.c >= 0 && p.c + p.cs > cols) p.cs = Math.max(1, cols - p.c);
+      if (p.r >= 0 && p.c >= 0) mark(p);
       places.push(p);
     } else {
       places.push({ item, r: -1, c: -1, rs: 1, cs: 1, explicit: false });
@@ -1530,13 +1534,31 @@ function layoutGrid(box: Box, ctx: Ctx, definiteContentH: number | null, cb: CB)
   // Auto-place remaining items in row-major order.
   let cursorR = 0;
   let cursorC = 0;
+  const areaFree = (r: number, c: number, rs: number, cs: number): boolean => {
+    if (c < 0 || c + cs > cols) return false;
+    for (let rr = r; rr < r + rs; rr++) for (let cc = c; cc < c + cs; cc++) if (occupied.has(`${rr},${cc}`)) return false;
+    return true;
+  };
   for (const p of places) {
-    if (p.r >= 0) continue;
+    if (p.r >= 0 && p.c >= 0) continue;
+    if (p.r >= 0) {
+      let found = -1;
+      for (let c = 0; c + p.cs <= cols; c++) if (areaFree(p.r, c, p.rs, p.cs)) { found = c; break; }
+      if (found < 0) { found = 0; }
+      p.c = found;
+      mark(p);
+      continue;
+    }
+    if (p.c >= 0) {
+      let rr = 0;
+      while (!areaFree(rr, p.c, p.rs, p.cs)) rr++;
+      p.r = rr;
+      mark(p);
+      continue;
+    }
     for (;;) {
       if (cursorC >= cols) { cursorC = 0; cursorR++; }
-      let fits = true;
-      for (let r = cursorR; r < cursorR + p.rs && fits; r++) for (let c = cursorC; c < cursorC + p.cs; c++) if (occupied.has(`${r},${c}`)) { fits = false; break; }
-      if (fits && cursorC + p.cs <= cols) break;
+      if (areaFree(cursorR, cursorC, p.rs, p.cs)) break;
       cursorC++;
     }
     p.r = cursorR; p.c = cursorC;

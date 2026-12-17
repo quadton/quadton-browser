@@ -304,16 +304,83 @@ function evalMediaQuery(q: string, env: MediaEnv): boolean {
   return negate ? !result : result;
 }
 
-function evalFeature(expr: string, env: MediaEnv): boolean {
-  const range = /^(width|height)\s*(<=|>=|<|>)\s*([\d.]+)(px|em|rem)?$/i.exec(expr);
-  const lengthPx = (raw: string | undefined, unit: string | undefined): number => {
-    const v = parseFloat(raw ?? '0');
-    if (unit === 'em' || unit === 'rem') return v * 16;
+function parseMediaLength(raw: string, env: MediaEnv): number | null {
+  let s = raw.trim();
+  if (/^calc\s*\(/i.test(s) && s.endsWith(')')) s = s.slice(s.indexOf('(') + 1, -1);
+  let i = 0;
+  const skipWs = (): void => {
+    while (i < s.length && /\s/.test(s[i])) i++;
+  };
+  const parseFactor = (): number | null => {
+    skipWs();
+    if (i >= s.length) return null;
+    if (s[i] === '(') {
+      i++;
+      const v = parseExpr();
+      skipWs();
+      if (s[i] !== ')') return null;
+      i++;
+      return v;
+    }
+    if (s[i] === '-') {
+      i++;
+      const v = parseFactor();
+      return v == null ? null : -v;
+    }
+    const m = /^(\d*\.?\d+)(px|rem|em|vw|vh|vmin|vmax)?/i.exec(s.slice(i));
+    if (!m) return null;
+    i += m[0].length;
+    const n = parseFloat(m[1]);
+    const unit = (m[2] || '').toLowerCase();
+    switch (unit) {
+      case 'rem':
+      case 'em': return n * 16;
+      case 'vw': return (n / 100) * env.width;
+      case 'vh': return (n / 100) * env.height;
+      case 'vmin': return (n / 100) * Math.min(env.width, env.height);
+      case 'vmax': return (n / 100) * Math.max(env.width, env.height);
+      default: return n;
+    }
+  };
+  const parseTerm = (): number | null => {
+    let v = parseFactor();
+    if (v == null) return null;
+    for (;;) {
+      skipWs();
+      const op = s[i];
+      if (op !== '*' && op !== '/') break;
+      i++;
+      const r = parseFactor();
+      if (r == null) return null;
+      v = op === '*' ? v * r : v / r;
+    }
     return v;
   };
+  const parseExpr = (): number | null => {
+    let v = parseTerm();
+    if (v == null) return null;
+    for (;;) {
+      skipWs();
+      const op = s[i];
+      if (op !== '+' && op !== '-') break;
+      i++;
+      const r = parseTerm();
+      if (r == null) return null;
+      v = op === '+' ? v + r : v - r;
+    }
+    return v;
+  };
+  const v = parseExpr();
+  skipWs();
+  return v != null && i === s.length ? v : null;
+}
+
+function evalFeature(expr: string, env: MediaEnv): boolean {
+  const range = /^(width|height)\s*(<=|>=|<|>)\s*(.+)$/i.exec(expr);
   if (range) {
     const val = evalDim(range[1].toLowerCase() as 'width' | 'height', env);
-    const target = lengthPx(range[3], range[4]);
+    const target = parseMediaLength(range[3], env);
+    if (target == null) return false;
     switch (range[2]) {
       case '<=': return val <= target;
       case '>=': return val >= target;
@@ -321,11 +388,12 @@ function evalFeature(expr: string, env: MediaEnv): boolean {
       case '>': return val > target;
     }
   }
-  const rev = /^([\d.]+)(px|em|rem)?\s*(<=|>=|<|>)\s*(width|height)$/i.exec(expr);
+  const rev = /^(.+?)\s*(<=|>=|<|>)\s*(width|height)$/i.exec(expr);
   if (rev) {
-    const val = evalDim(rev[4].toLowerCase() as 'width' | 'height', env);
-    const target = lengthPx(rev[1], rev[2]);
-    switch (rev[3]) {
+    const val = evalDim(rev[3].toLowerCase() as 'width' | 'height', env);
+    const target = parseMediaLength(rev[1], env);
+    if (target == null) return false;
+    switch (rev[2]) {
       case '<=': return target <= val;
       case '>=': return target >= val;
       case '<': return target < val;
@@ -335,19 +403,32 @@ function evalFeature(expr: string, env: MediaEnv): boolean {
   const colon = expr.indexOf(':');
   const name = (colon === -1 ? expr : expr.slice(0, colon)).trim().toLowerCase();
   const value = colon === -1 ? '' : expr.slice(colon + 1).trim().toLowerCase();
+  const dimValue = (): number | null => parseMediaLength(value, env);
   switch (name) {
-    case 'min-width':
-      return env.width >= lengthPx(value.replace(/[a-z]+$/, ''), /[a-z]+$/.exec(value)?.[0]);
-    case 'max-width':
-      return env.width <= lengthPx(value.replace(/[a-z]+$/, ''), /[a-z]+$/.exec(value)?.[0]);
-    case 'width':
-      return env.width === lengthPx(value.replace(/[a-z]+$/, ''), /[a-z]+$/.exec(value)?.[0]);
-    case 'min-height':
-      return env.height >= lengthPx(value.replace(/[a-z]+$/, ''), /[a-z]+$/.exec(value)?.[0]);
-    case 'max-height':
-      return env.height <= lengthPx(value.replace(/[a-z]+$/, ''), /[a-z]+$/.exec(value)?.[0]);
-    case 'height':
-      return env.height === lengthPx(value.replace(/[a-z]+$/, ''), /[a-z]+$/.exec(value)?.[0]);
+    case 'min-width': {
+      const v = dimValue();
+      return v != null && env.width >= v;
+    }
+    case 'max-width': {
+      const v = dimValue();
+      return v != null && env.width <= v;
+    }
+    case 'width': {
+      const v = dimValue();
+      return v != null && env.width === v;
+    }
+    case 'min-height': {
+      const v = dimValue();
+      return v != null && env.height >= v;
+    }
+    case 'max-height': {
+      const v = dimValue();
+      return v != null && env.height <= v;
+    }
+    case 'height': {
+      const v = dimValue();
+      return v != null && env.height === v;
+    }
     case 'orientation':
       return value === 'portrait' ? env.height >= env.width : value === 'landscape' ? env.width > env.height : false;
     case 'prefers-color-scheme':

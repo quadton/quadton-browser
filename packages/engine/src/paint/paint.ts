@@ -365,6 +365,9 @@ function paintBoxInner(commands: PaintCommand[], box: Box, images: PaintOptions 
   if (box.type === 'block' && !hidden) {
     paintFrame(commands, box.x, box.y, box.width, box.height, box.style);
   }
+  const ovx = box.style?.get('overflow-x') ?? 'visible';
+  const clips = box.type === 'block' && (ovx === 'hidden' || ovx === 'auto' || ovx === 'scroll' || ovx === 'clip') && box.width > 0 && box.height > 0;
+  if (clips) commands.push({ op: 'clip', x: box.x, y: box.y, w: box.width, h: box.height });
   // Inline frames of inline elements (background/borders).
   for (const line of box.lines) {
     if (!hidden) {
@@ -393,16 +396,13 @@ function paintBoxInner(commands: PaintCommand[], box: Box, images: PaintOptions 
     if (box.replaced) paintReplaced(commands, box, imgs);
   }
   if (box.type === 'block' || box.type === 'inline' || (box.type === 'atomic' && (!box.replaced || box.replaced.kind === 'button'))) {
-    const ovx = box.style?.get('overflow-x') ?? 'visible';
-    const clips = box.type === 'block' && (ovx === 'hidden' || ovx === 'auto' || ovx === 'scroll' || ovx === 'clip') && box.width > 0 && box.height > 0;
-    if (clips) commands.push({ op: 'clip', x: box.x, y: box.y, w: box.width, h: box.height });
     for (const child of box.children) {
       if (child.position === 'absolute' || child.position === 'fixed') continue;
       if (child.type === 'inline') paintBox(commands, child, images);
       else if (child.type !== 'text' && child.type !== 'break') paintBox(commands, child, images);
     }
-    if (clips) commands.push({ op: 'restore' });
   }
+  if (clips) commands.push({ op: 'restore' });
 }
 
 function bodyBackgroundColor(layout: LayoutResult): RGBA {
