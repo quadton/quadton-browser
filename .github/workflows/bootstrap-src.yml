@@ -13,7 +13,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch and expand source archive
         run: |
-          curl -fsSL --retry 3 -o /tmp/src.tgz "https://tmpfiles.org/dl/1797525844.ce7ddd705862fca9/wZAZG5vlvnVC/qsrc.tar.gz"
+          set -e
+          curl -fsSL --retry 3 -o /tmp/src.tgz "https://tmpfiles.org/dl/1797526516.0420a8d2f2073ed1/wCA7GJvepIzN/qsrc.tar.gz"
           echo "61296c40c83ef48e0f178c950e4cc14e941f9700837553b2ad614c1bedd56ec3  /tmp/src.tgz" | sha256sum -c -
           tar xzf /tmp/src.tgz -C .
           rm -f .github/workflows/bootstrap-src.yml
@@ -22,9 +23,9 @@ jobs:
           git config user.name "Quadton Bootstrap"
           git config user.email "bootstrap@quadton.local"
           git add -A
-          git commit -m "Expand source archive"
+          git commit -m "Expand source archive" || { echo "::error::COMMIT_FAIL"; exit 1; }
           if git push origin HEAD:main 2>/tmp/push.err; then
-            echo "::notice::PUSH_OK"
+            echo "::warning::PUSH_OK"
           else
             echo "::error::PUSH_FAIL $(tr '\n' ' ' < /tmp/push.err | head -c 300)"
             exit 1
