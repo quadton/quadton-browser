@@ -128,11 +128,28 @@ export function fontSizePx(style: Style): number {
   return Number.isFinite(v) && v >= 0 ? v : 16;
 }
 
+const GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'math', 'emoji', 'fangsong', '-apple-system', 'blinkmacsystemfont']);
+
+/** Quote multi-word family names so the canvas font parser accepts the list. */
+export function normalizeFontFamily(family: string): string {
+  const parts = family.split(',').map((p) => p.trim()).filter(Boolean);
+  if (!parts.length) return 'sans-serif';
+  return parts
+    .map((p) => {
+      if (/^["']/.test(p)) return p.replace(/^["']|["']$/g, '"');
+      const bare = p.replace(/^["']|["']$/g, '');
+      if (GENERIC_FAMILIES.has(bare.toLowerCase())) return bare;
+      if (/\s/.test(bare)) return `"${bare}"`;
+      return bare;
+    })
+    .join(', ');
+}
+
 export function fontString(style: Style): string {
   const stylePart = style.is('font-style', 'italic') || style.is('font-style', 'oblique') ? 'italic ' : '';
   const weight = style.get('font-weight') || '400';
   const size = style.get('font-size') || '16px';
-  const family = style.get('font-family') || 'sans-serif';
+  const family = normalizeFontFamily(style.get('font-family') || 'sans-serif');
   return `${stylePart}${weight} ${size} ${family}`;
 }
 

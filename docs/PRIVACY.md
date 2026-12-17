@@ -65,7 +65,7 @@ What the proxy host can see: the site addresses you open, the time, and the serv
 
 Honest limits:
 
-- The proxy does not authenticate callers. Anyone who knows the URL can use it to fetch public web pages. It is designed to protect private networks, not to ration bandwidth. Add rate limiting at your hosting provider or reverse proxy before a busy public launch.
+- The proxy does not authenticate callers. Anyone who knows the URL can use it to fetch public web pages. It applies a best-effort in-memory rate limit per client address (300 requests per minute, `429 rate_limited`), which is per serverless instance and resets on cold starts. It is designed to protect private networks and limit casual abuse, not as a bandwidth quota. Add rate limiting at your hosting provider or reverse proxy before a busy public launch.
 - Sites see the proxy's IP address, not yours. That is different from a VPN: it hides your device address from sites, but the proxy operator can see which sites you fetched.
 - Blocking is per resource request the engine makes. It is a curated list, not a guarantee. Trackers on first-party domains or with different names are not blocked automatically.
 

@@ -14,6 +14,7 @@ export interface RenderOptions {
   measureText?: (text: string, font: string) => number;
   images?: Record<string, ImageResource>;
   stylesheets?: Record<string, string>;
+  baseUrl?: string;
   extraCss?: string[];
   uaStylesheet?: string;
 }
@@ -51,6 +52,8 @@ export class RenderSession {
   readonly images: Record<string, ImageResource> = {};
   readonly extraCss: string[] = [];
   private lastParseMs = 0;
+  private docDirty = true;
+  private styleCache: { styles: Map<QElement, Style>; key: string } | null = null;
 
   constructor(options: RenderOptions) {
     this.options = { ...options };
@@ -65,16 +68,19 @@ export class RenderSession {
     const t0 = now();
     this.parser.push(chunk);
     this.lastParseMs += now() - t0;
+    this.docDirty = true;
   }
 
   finish(): void {
     const t0 = now();
     this.parser.end();
     this.lastParseMs += now() - t0;
+    this.docDirty = true;
   }
 
   addStylesheet(href: string, css: string): void {
     this.stylesheets[href] = css;
+    this.docDirty = true;
   }
 
   addImage(src: string, resource: ImageResource): void {
@@ -83,16 +89,32 @@ export class RenderSession {
 
   /** Compute styles, layout and paint for the current document state. */
   render(paintOpts: PaintOptions = {}): RenderOutput {
+    const allSheets = { ...this.options.stylesheets, ...this.stylesheets };
+    const allExtra = [...(this.options.extraCss ?? []), ...this.extraCss];
     const styleOpts: StyleOptions = {
       viewportWidth: this.options.viewportWidth,
       viewportHeight: this.options.viewportHeight,
       prefersColorScheme: this.options.prefersColorScheme,
-      stylesheets: { ...this.options.stylesheets, ...this.stylesheets },
-      extraCss: [...(this.options.extraCss ?? []), ...this.extraCss],
+      stylesheets: allSheets,
+      baseUrl: this.options.baseUrl,
+      extraCss: allExtra,
       uaStylesheet: this.options.uaStylesheet,
     };
+    // Reuse computed styles when only images or scroll changed: real pages have several MB of CSS.
+    let sheetKey = '';
+    const keys = Object.keys(allSheets).sort();
+    for (const k of keys) sheetKey += k.length + ':' + allSheets[k].length + ';';
+    if (this.options.uaStylesheet !== undefined) sheetKey += '|ua:' + this.options.uaStylesheet.length;
+    const cacheKey = `${styleOpts.viewportWidth}x${styleOpts.viewportHeight}|${styleOpts.prefersColorScheme ?? 'light'}|${styleOpts.baseUrl ?? ''}|${allExtra.length}|${sheetKey}`;
     const t0 = now();
-    const styles = computeStyleTree(this.document, styleOpts);
+    let styles: Map<QElement, Style>;
+    if (!this.docDirty && this.styleCache && this.styleCache.key === cacheKey) {
+      styles = this.styleCache.styles;
+    } else {
+      styles = computeStyleTree(this.document, styleOpts);
+      this.styleCache = { styles, key: cacheKey };
+      this.docDirty = false;
+    }
     const t1 = now();
     const layout = layoutDocument(this.document, styles, {
       viewportWidth: this.options.viewportWidth,

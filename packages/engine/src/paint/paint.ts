@@ -9,6 +9,9 @@ export type Radii = [number, number, number, number];
 
 export type PaintCommand =
   | { op: 'fillRect'; x: number; y: number; w: number; h: number; color: RGBA; radii?: Radii }
+  | { op: 'linearGradient'; x: number; y: number; w: number; h: number; angle: number; stops: { offset: number; color: RGBA }[]; radii?: Radii }
+  | { op: 'pushOpacity'; opacity: number }
+  | { op: 'popOpacity' }
   | { op: 'drawText'; x: number; y: number; text: string; font: string; color: RGBA; underline?: boolean; lineThrough?: boolean }
   | { op: 'drawImage'; src: string; x: number; y: number; w: number; h: number; radii?: Radii; fit?: 'fill' | 'cover' }
   | { op: 'clip'; x: number; y: number; w: number; h: number; radii?: Radii }
@@ -49,6 +52,130 @@ function bgImageUrl(style: Style): string | null {
   return (m[1] ?? m[2] ?? m[3] ?? '').trim() || null;
 }
 
+function splitTopLevelParens(input: string, sep: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of input) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === sep && depth === 0) {
+      out.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+function splitWsParens(input: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of input) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (/\s/.test(ch) && depth === 0) {
+      if (cur) out.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** Parse a basic CSS linear-gradient() into an angle and colour stops. */
+export function parseLinearGradient(raw: string): { angle: number; stops: { offset: number; color: RGBA }[] } | null {
+  const m = /linear-gradient\(([\s\S]*)\)/i.exec(raw || '');
+  if (!m) return null;
+  const parts = splitTopLevelParens(m[1], ',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  let angle = 180;
+  let start = 0;
+  const first = parts[0].toLowerCase();
+  const deg = /^(-?[\d.]+)deg$/.exec(first);
+  const turn = /^(-?[\d.]+)turn$/.exec(first);
+  const rad = /^(-?[\d.]+)rad$/.exec(first);
+  if (deg) {
+    angle = parseFloat(deg[1]);
+    start = 1;
+  } else if (turn) {
+    angle = parseFloat(turn[1]) * 360;
+    start = 1;
+  } else if (rad) {
+    angle = (parseFloat(rad[1]) * 180) / Math.PI;
+    start = 1;
+  } else if (first.startsWith('to ')) {
+    const dir = first.slice(3);
+    if (dir.includes('right') && dir.includes('bottom')) angle = 135;
+    else if (dir.includes('left') && dir.includes('bottom')) angle = 225;
+    else if (dir.includes('right') && dir.includes('top')) angle = 45;
+    else if (dir.includes('left') && dir.includes('top')) angle = 315;
+    else if (dir.includes('right')) angle = 90;
+    else if (dir.includes('left')) angle = 270;
+    else if (dir.includes('top')) angle = 0;
+    else angle = 180;
+    start = 1;
+  }
+  const stops: { offset: number | null; color: RGBA }[] = [];
+  for (let i = start; i < parts.length; i++) {
+    const tokens = splitWsParens(parts[i]);
+    let color: RGBA | null = null;
+    let offset: number | null = null;
+    for (const tok of tokens) {
+      const c = parseColor(tok);
+      if (c && !color) {
+        color = c;
+        continue;
+      }
+      if (/^-?[\d.]+%$/.test(tok)) offset = Math.max(0, Math.min(1, parseFloat(tok) / 100));
+      else if (/^-?[\d.]+px$/.test(tok)) offset = -2; // px stops are not supported here
+    }
+    if (!color) continue;
+    stops.push({ offset, color });
+  }
+  if (!stops.length) return null;
+  if (stops.length === 1) stops.push({ offset: 1, color: stops[0].color });
+  if (stops[0].offset == null || stops[0].offset === -2) stops[0].offset = 0;
+  const last = stops[stops.length - 1];
+  if (last.offset == null || last.offset === -2) last.offset = 1;
+  let prev = 0;
+  const offsets = stops.map((s, i) => {
+    if (s.offset != null && s.offset >= 0) {
+      prev = s.offset;
+      return s.offset;
+    }
+    // Interpolate to the next explicit stop below.
+    for (let j = i + 1; j < stops.length; j++) {
+      const next = stops[j].offset;
+      if (next != null && next >= 0) return prev + ((next - prev) * (j - i)) / (j - i);
+    }
+    return prev;
+  });
+  return { angle, stops: stops.map((s, i) => ({ offset: offsets[i], color: s.color })) };
+}
+
+/** Parse the first shadow of box-shadow. Blur is ignored by the command list. */
+export function parseBoxShadow(style: Style): { x: number; y: number; spread: number; color: RGBA } | null {
+  const raw = (style.get('box-shadow') || 'none').trim();
+  if (!raw || raw === 'none') return null;
+  const first = splitTopLevelParens(raw, ',')[0];
+  const nums: number[] = [];
+  let color: RGBA | null = null;
+  for (const tok of splitWsParens(first)) {
+    if (tok.toLowerCase() === 'inset') continue;
+    const c = parseColor(tok);
+    if (c) {
+      color = c;
+      continue;
+    }
+    const px = /^(-?[\d.]+)(px)?$/.exec(tok);
+    if (px) nums.push(parseFloat(px[1]));
+  }
+  if (nums.length < 2) return null;
+  return { x: nums[0], y: nums[1], spread: nums[3] ?? 0, color: color ?? { r: 0, g: 0, b: 0, a: 0.18 } };
+}
+
 function borderColor(style: Style, side: string): RGBA {
   return parseColor(style.get(`border-${side}-color`) || 'currentcolor', style.getColor('color')) ?? BLACK;
 }
@@ -64,7 +191,22 @@ function paintFrame(commands: PaintCommand[], x: number, y: number, w: number, h
   if (w <= 0 || h <= 0) return;
   const radii = radiiOf(style, Math.min(w, h));
   const bg = style.getColor('background-color');
+  const bgRaw = style.get('background-image') || 'none';
   const img = bgImageUrl(style);
+  const grad = parseLinearGradient(bgRaw);
+  const shadow = parseBoxShadow(style);
+  if (shadow && shadow.color.a > 0) {
+    const cmd: PaintCommand = {
+      op: 'fillRect',
+      x: x + shadow.x - shadow.spread,
+      y: y + shadow.y - shadow.spread,
+      w: w + shadow.spread * 2,
+      h: h + shadow.spread * 2,
+      color: shadow.color,
+    };
+    if (radii) cmd.radii = radii.map((r) => Math.max(0, r + shadow.spread)) as Radii;
+    commands.push(cmd);
+  }
   const bw = {
     top: borderWidth(style, 'top'), right: borderWidth(style, 'right'), bottom: borderWidth(style, 'bottom'), left: borderWidth(style, 'left'),
   };
@@ -82,11 +224,17 @@ function paintFrame(commands: PaintCommand[], x: number, y: number, w: number, h
     if (!isTransparent(bg) && iw > 0 && ih > 0) {
       commands.push({ op: 'fillRect', x: x + ix, y: y + iy, w: iw, h: ih, color: bg, radii: innerRadii });
     }
+    if (grad && iw > 0 && ih > 0) commands.push({ op: 'linearGradient', x: x + ix, y: y + iy, w: iw, h: ih, angle: grad.angle, stops: grad.stops, radii: innerRadii });
     if (img && iw > 0 && ih > 0) commands.push({ op: 'drawImage', src: img, x: x + ix, y: y + iy, w: iw, h: ih, radii: innerRadii, fit: 'cover' });
     return;
   }
   if (!isTransparent(bg)) {
     const cmd: PaintCommand = { op: 'fillRect', x, y, w, h, color: bg };
+    if (radii) cmd.radii = radii;
+    commands.push(cmd);
+  }
+  if (grad) {
+    const cmd: PaintCommand = { op: 'linearGradient', x, y, w, h, angle: grad.angle, stops: grad.stops };
     if (radii) cmd.radii = radii;
     commands.push(cmd);
   }
@@ -201,16 +349,31 @@ function paintReplaced(commands: PaintCommand[], box: Box, images: Record<string
 }
 
 function paintBox(commands: PaintCommand[], box: Box, images: PaintOptions & { images?: Record<string, { width: number; height: number; data?: unknown }> }): void {
+  const rawOpacity = parseFloat(box.style?.get('opacity') ?? '1');
+  if (Number.isFinite(rawOpacity) && rawOpacity < 1) {
+    commands.push({ op: 'pushOpacity', opacity: Math.max(0, rawOpacity) });
+    paintBoxInner(commands, box, images);
+    commands.push({ op: 'popOpacity' });
+    return;
+  }
+  paintBoxInner(commands, box, images);
+}
+
+function paintBoxInner(commands: PaintCommand[], box: Box, images: PaintOptions & { images?: Record<string, { width: number; height: number; data?: unknown }> }): void {
   const imgs = images.images ?? {};
-  if (box.type === 'block') {
+  const hidden = box.style?.get('visibility') === 'hidden';
+  if (box.type === 'block' && !hidden) {
     paintFrame(commands, box.x, box.y, box.width, box.height, box.style);
   }
   // Inline frames of inline elements (background/borders).
   for (const line of box.lines) {
-    for (const rect of line.inlineRects) {
-      paintFrame(commands, rect.x, rect.y, rect.width, rect.height, rect.style);
+    if (!hidden) {
+      for (const rect of line.inlineRects) {
+        paintFrame(commands, rect.x, rect.y, rect.width, rect.height, rect.style);
+      }
     }
     for (const f of line.fragments) {
+      if (f.style.get('visibility') === 'hidden') continue;
       const font = fontString(f.style);
       const color = f.style.getColor('color');
       if (f.underline) {
@@ -224,17 +387,21 @@ function paintBox(commands: PaintCommand[], box: Box, images: PaintOptions & { i
       commands.push({ op: 'drawText', x: f.x, y: f.baseline, text: f.text, font, color });
     }
   }
-  if (box.type === 'atomic') {
+  if (box.type === 'atomic' && !hidden) {
     // Inline-blocks, buttons, controls and images: frame first, then replaced content.
     paintFrame(commands, box.x, box.y, box.width, box.height, box.style);
     if (box.replaced) paintReplaced(commands, box, imgs);
   }
   if (box.type === 'block' || box.type === 'inline' || (box.type === 'atomic' && (!box.replaced || box.replaced.kind === 'button'))) {
+    const ovx = box.style?.get('overflow-x') ?? 'visible';
+    const clips = box.type === 'block' && (ovx === 'hidden' || ovx === 'auto' || ovx === 'scroll' || ovx === 'clip') && box.width > 0 && box.height > 0;
+    if (clips) commands.push({ op: 'clip', x: box.x, y: box.y, w: box.width, h: box.height });
     for (const child of box.children) {
       if (child.position === 'absolute' || child.position === 'fixed') continue;
       if (child.type === 'inline') paintBox(commands, child, images);
       else if (child.type !== 'text' && child.type !== 'break') paintBox(commands, child, images);
     }
+    if (clips) commands.push({ op: 'restore' });
   }
 }
 

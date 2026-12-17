@@ -93,7 +93,8 @@ interface OverlayBtn {
 }
 
 const MAX_IMAGES = 24;
-const MAX_CSS = 4;
+const MAX_CSS = 48;
+const MAX_CSS_DEPTH = 3;
 const MAX_DOWNLOAD = 12 * 1024 * 1024;
 
 function makeStatus(url: string): ViewStatus {
@@ -348,6 +349,7 @@ export class PageView {
         viewportHeight: this.viewH,
         prefersColorScheme: this.host.theme(),
         measureText: measureTextCanvas,
+        baseUrl: finalUrl,
       });
       this.session = session;
       let rawHtml = '';
@@ -410,6 +412,21 @@ export class PageView {
       this.status.kind = 'web';
       this.renderInfo = { type: 'web' };
       this.renderNow();
+      // Pages that build themselves with scripts send almost no text; say so clearly.
+      const bodyEl = doc.querySelector('body');
+      const textLen = (bodyEl?.textContent ?? '').trim().length;
+      const hasScripts = doc.querySelector('script') !== null;
+      if (textLen < 30 && hasScripts) {
+        const info = errorInfo('script_required', finalUrl);
+        this.status.kind = 'error';
+        this.status.errorCode = 'script_required';
+        this.status.title = info.title;
+        this.status.canReader = false;
+        this.renderStatic(errorPage(info, this.host.theme()), finalUrl, { type: 'error', info }, info.title);
+        this.host.onLoaded(this);
+        this.host.onStatus(this);
+        return;
+      }
       this.host.onLoaded(this);
       this.host.onStatus(this);
       void this.loadSubresources(seq, finalUrl);
@@ -479,6 +496,7 @@ export class PageView {
       viewportHeight: this.viewH,
       prefersColorScheme: this.host.theme(),
       measureText: measureTextCanvas,
+      baseUrl,
     });
     session.push(html);
     session.finish();
@@ -608,28 +626,64 @@ export class PageView {
     } catch {
       return;
     }
-    // Stylesheets first so the layout settles as early as possible.
-    const cssUrls = [...new Set(reqs.stylesheets)].slice(0, MAX_CSS);
-    await Promise.all(
-      cssUrls.map(async (raw) => {
-        const abs = resolveUrl(raw, base);
-        if (seq !== this.seq || this.requestedCss.has(raw)) return;
-        this.requestedCss.add(raw);
-        if (!isHttpUrl(abs)) return;
-        if (this.isBlockedByList(abs)) return;
-        this.countRequest();
+    // Stylesheets first so the layout settles as early as possible. Fetch every linked sheet,
+    // dedupe by absolute URL and expand @import chains (keyed by absolute URL for the cascade).
+    const fetched = new Set<string>();
+    let cssBudget = MAX_CSS;
+    const fetchSheet = async (abs: string, rawKey: string | null, depth: number): Promise<void> => {
+      if (seq !== this.seq || fetched.has(abs) || cssBudget <= 0) return;
+      if (!isHttpUrl(abs) || this.isBlockedByList(abs)) return;
+      fetched.add(abs);
+      cssBudget--;
+      this.countRequest();
+      let css = '';
+      try {
+        css = await fetchTextResource(abs, this.abort?.signal);
+      } catch {
+        css = '';
+      }
+      if (!css || seq !== this.seq || !this.session) return;
+      this.session.addStylesheet(abs, css);
+      if (rawKey) this.session.addStylesheet(rawKey, css);
+      if (depth >= MAX_CSS_DEPTH || !/@import/i.test(css)) return;
+      const imports: string[] = [];
+      const re = /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)|"([^"]*)"|'([^']*)')/gi;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(css))) {
+        const u = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? '').trim();
+        if (!u || /^(data|javascript):/i.test(u)) continue;
         try {
-          const css = await fetchTextResource(abs, this.abort?.signal);
-          if (css && seq === this.seq) {
-            this.session?.addStylesheet(raw, css);
-            this.scheduleRender();
-          }
+          const next = new URL(u, abs).href;
+          if (!imports.includes(next)) imports.push(next);
+        } catch {
+          // ignore malformed import URLs
+        }
+      }
+      if (imports.length) await Promise.all(imports.slice(0, 16).map((u) => fetchSheet(u, null, depth + 1)));
+    };
+    const cssItems = [...new Set(reqs.stylesheets)].slice(0, MAX_CSS).map((raw) => ({ raw, abs: resolveUrl(raw, base) }));
+    let cssCursor = 0;
+    const cssWorkers = Array.from({ length: Math.min(8, cssItems.length) }, async () => {
+      for (;;) {
+        const idx = cssCursor++;
+        if (idx >= cssItems.length || seq !== this.seq) return;
+        const item = cssItems[idx];
+        if (!isHttpUrl(item.abs)) continue;
+        if (this.requestedCss.has(item.abs)) {
+          // Already loaded earlier (for example after reader mode); keep the sheet in the session.
+          continue;
+        }
+        this.requestedCss.add(item.abs);
+        try {
+          await fetchSheet(item.abs, item.raw, 0);
         } catch {
           // ignore stylesheet failures
         }
-      }),
-    );
+      }
+    });
+    await Promise.all(cssWorkers);
     if (seq !== this.seq || !this.session) return;
+    if (fetched.size > 0) this.renderNow();
 
     // Collect image sources in document order with their laid-out priority.
     this.session.render();
@@ -754,7 +808,7 @@ export class PageView {
     this.renderTimer = window.setTimeout(() => {
       this.renderTimer = null;
       if (!this.destroyed && this.session) this.renderNow();
-    }, 60);
+    }, 120);
   }
 
   /** Full engine pass: style + layout + paint. */

@@ -45,7 +45,8 @@ export type IconName =
   | 'back' | 'forward' | 'reload' | 'stop' | 'shield' | 'star' | 'star-filled' | 'reader' | 'download'
   | 'menu' | 'plus' | 'close' | 'search' | 'private' | 'lock' | 'globe' | 'check' | 'chevron-down'
   | 'chevron-up' | 'minimize' | 'bookmark' | 'clock' | 'gear' | 'info' | 'keyboard' | 'grid' | 'trash'
-  | 'sun' | 'moon' | 'monitor' | 'image' | 'external';
+  | 'sun' | 'moon' | 'monitor' | 'image' | 'external'
+  | 'home' | 'tabs' | 'command' | 'zoom-in' | 'zoom-out';
 
 const ICONS: Record<IconName, string> = {
   back: '<path d="M15 5l-7 7 7 7"/>',
@@ -80,4 +81,9 @@ const ICONS: Record<IconName, string> = {
   monitor: '<rect x="3.5" y="4.5" width="17" height="11.5" rx="2"/><path d="M9 20h6M12 16v4"/>',
   image: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="8.5" cy="10" r="1.5"/><path d="M4 17l5-4.5 4 3.5 2.5-2 4.5 3.5"/>',
   external: '<path d="M14 5h5v5M19 5l-8 8M18 14v4a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18V6.5A1.5 1.5 0 0 1 5.5 5h4"/>',
+  home: '<path d="M4 10.5L12 4l8 6.5"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>',
+  tabs: '<rect x="4" y="8" width="16" height="12" rx="2.5"/><path d="M7 8V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8"/>',
+  command: '<path d="M9 6V5a2 2 0 1 0-2 2h10a2 2 0 1 0-2-2v14a2 2 0 1 0 2-2H7a2 2 0 1 0 2 2V6z"/>',
+  'zoom-in': '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2M11 8.5v5M8.5 11h5"/>',
+  'zoom-out': '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2M8.5 11h5"/>',
 };

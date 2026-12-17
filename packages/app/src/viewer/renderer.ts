@@ -82,6 +82,40 @@ export function executeCommands(ctx: CanvasRenderingContext2D, commands: PaintCo
         }
         break;
       }
+      case 'linearGradient': {
+        if (cmd.w <= 0 || cmd.h <= 0) continue;
+        const rad = (cmd.angle * Math.PI) / 180;
+        const dx = Math.sin(rad);
+        const dy = -Math.cos(rad);
+        const cx = cmd.x + cmd.w / 2;
+        const cy = cmd.y + cmd.h / 2;
+        const half = (Math.abs(cmd.w * dx) + Math.abs(cmd.h * dy)) / 2;
+        const grad = ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
+        for (const stop of cmd.stops) {
+          try {
+            grad.addColorStop(Math.max(0, Math.min(1, stop.offset)), rgba(stop.color));
+          } catch {
+            // ignore invalid stop
+          }
+        }
+        ctx.fillStyle = grad;
+        if (cmd.radii) {
+          roundRectPath(ctx, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radii);
+          ctx.fill();
+        } else {
+          ctx.fillRect(cmd.x, cmd.y, cmd.w, cmd.h);
+        }
+        break;
+      }
+      case 'pushOpacity': {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, (ctx.globalAlpha || 1) * cmd.opacity));
+        break;
+      }
+      case 'popOpacity': {
+        ctx.restore();
+        break;
+      }
       case 'drawText': {
         if (!cmd.text) continue;
         ctx.font = cmd.font;

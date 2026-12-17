@@ -109,6 +109,9 @@ function expandBackground(values: string[]): ExpandedDeclaration[] {
     } else if (lower.startsWith('url(')) {
       if (!imageSeen) out[1] = { property: 'background-image', value: v };
       imageSeen = true;
+    } else if (lower.includes('gradient(')) {
+      if (!imageSeen) out[1] = { property: 'background-image', value: v };
+      imageSeen = true;
     } else if (['repeat', 'repeat-x', 'repeat-y', 'no-repeat'].includes(lower)) {
       out[2] = { property: 'background-repeat', value: lower };
     } else if (positions.has(lower) || /^[+-]?[\d.]+(%|px|em|rem|vw|vh)?$/.test(lower)) {
@@ -214,10 +217,12 @@ function expandFlex(values: string[]): ExpandedDeclaration[] {
  * Unknown properties pass through unchanged.
  */
 export function expandDeclaration(propertyRaw: string, valueRaw: string): ExpandedDeclaration[] {
-  const property = propertyRaw.trim().toLowerCase();
+  const trimmedProp = propertyRaw.trim();
   const value = valueRaw.trim();
-  if (!property || value === '') return [];
-  if (property.startsWith('--')) return [{ property, value }];
+  if (!trimmedProp || value === '') return [];
+  // Custom property names are case-sensitive.
+  if (trimmedProp.startsWith('--')) return [{ property: trimmedProp, value }];
+  const property = trimmedProp.toLowerCase();
   const lower = value.toLowerCase();
   if (GLOBAL_KEYWORDS.has(lower)) {
     // Global keywords on shorthands apply to every longhand.
@@ -293,10 +298,19 @@ export function expandDeclaration(propertyRaw: string, valueRaw: string): Expand
       }
       return out;
     }
-    case 'gap': {
+    case 'gap':
+    case 'grid-gap': {
       if (values.length === 1) return [{ property: 'row-gap', value: values[0] }, { property: 'column-gap', value: values[0] }];
       if (values.length === 2) return [{ property: 'row-gap', value: values[0] }, { property: 'column-gap', value: values[1] }];
       return [];
+    }
+    case 'grid-template': {
+      // Only grid-template-columns is used by the engine; keep it when given.
+      return [{ property: 'grid-template-columns', value: values[0] ?? 'none' }];
+    }
+    case 'grid-column':
+    case 'grid-row': {
+      return [{ property, value: values.join(' ') }];
     }
     case 'overflow': {
       const [x, y = x] = values;
@@ -363,6 +377,7 @@ export const SHORTHAND_LONGHANDS: Record<string, string[]> = {
   font: ['font-style', 'font-variant', 'font-weight', 'font-size', 'line-height', 'font-family'],
   flex: ['flex-grow', 'flex-shrink', 'flex-basis'],
   gap: ['row-gap', 'column-gap'],
+  'grid-gap': ['row-gap', 'column-gap'],
   overflow: ['overflow-x', 'overflow-y'],
   'list-style': ['list-style-type', 'list-style-position', 'list-style-image'],
   'text-decoration': ['text-decoration-line', 'text-decoration-color'],
@@ -448,11 +463,21 @@ export const INITIAL_VALUES: Record<string, string> = {
   'list-style-type': 'disc',
   'list-style-position': 'outside',
   'list-style-image': 'none',
+  // Grid
+  'grid-template-columns': 'none',
+  'grid-template-rows': 'none',
+  'grid-auto-flow': 'row',
+  'grid-auto-rows': 'auto',
+  'grid-auto-columns': 'auto',
+  'grid-column': 'auto',
+  'grid-row': 'auto',
   // Tables
   'border-collapse': 'separate',
   'border-spacing': '0',
   'caption-side': 'top',
   'table-layout': 'auto',
+  'outline-offset': '0',
+  'text-overflow': 'clip',
   // Misc
   cursor: 'auto',
   content: 'normal',

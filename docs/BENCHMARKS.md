@@ -34,15 +34,15 @@ Environment: build container VM, Node v24.22.1, Linux x64, median of 7 runs, def
 
 | Stage | Median | Budget | Result |
 | --- | --- | --- | --- |
-| Parse | 2.77 ms | 6 ms | within |
-| Style | 46.76 ms | 20 ms | over |
-| Layout | 36.39 ms | 20 ms | over |
-| Paint | 6.04 ms | 6 ms | at limit |
-| **Total** | **123.62 ms** | **60 ms** | **over** |
+| Parse | 1.73 ms | 6 ms | within |
+| Style | 32.10 ms | 20 ms | over |
+| Layout | 32.92 ms | 20 ms | over |
+| Paint | 7.61 ms | 6 ms | slightly over |
+| **Total** | **86.21 ms** | **60 ms** | **over** |
 
 Browser timings differ because text is measured with the browser font stack, which is usually faster than the Node heuristic for repeated strings, and because JIT warm-up differs. The in-app benchmark shows the live numbers for your device and marks each stage against the same budgets.
 
-Honest conclusion: parse and paint are where they should be for an alpha; style and layout are the main performance debt. Likely causes: selector matching walks ancestors for every element and property lookups rebuild values in hot layout loops. Both are listed first in [ROADMAP.md](ROADMAP.md) v1.1.
+Style and layout are still the main performance debt on the stress document. Real-page profiling (github.com: 31 linked stylesheets, ~2 MB CSS, 2,120 elements) found and fixed the larger costs: selector matching repeated O(n) sibling lookups, `:root` variable rules were tested against every element, inherited CSS custom properties were copied in full per element, and every render re-parsed all CSS. After those fixes a github.com style pass takes about 0.6 s on a cached second render and about 1.7 s on the first render (including CSS parse). Parsed stylesheets are cached by text and computed styles are reused between renders when only images or scroll change.
 
 ## Shell bundle size
 
@@ -50,15 +50,28 @@ From the production build on 2026-12-17 (`npm run build`, Vite 5, gzip level 9 m
 
 | Asset | Raw | Gzip |
 | --- | --- | --- |
-| JavaScript (engine + shell) | 278.1 KB | 83.5 KB |
-| CSS | 19.5 KB | 4.3 KB |
+| JavaScript (engine + shell) | 297.0 KB | 89.7 KB |
+| CSS | 22.4 KB | 5.0 KB |
 
 The bundle contains the full engine and the shell; there is no code splitting and no runtime dependency beyond the engine. Brand SVG files are served separately and cached.
 
 Other size limits in the alpha:
 
 - Fetch proxy: 4 MB per download, 2 MB per text response, 10 s timeout, 5 redirects.
-- Browser: 12 MB per download, 8 MB per image, 24 images and 4 stylesheets per page.
+- Browser: 12 MB per download, 8 MB per image, 24 images and 48 stylesheets per page (linked sheets plus `@import` chains).
+- Proxy rate limit: 300 requests per minute per client address per serverless instance (best effort; returns `429 rate_limited` with `Retry-After`).
+
+## Real-world page timings (Node, 2026-12-17)
+
+Offline fixture of github.com at 1000×700: 31 linked stylesheets (~2 MB CSS), 2,120 elements, 1,865 paint commands, content height about 9,700 px.
+
+| Pass | First render (cold parse cache) | Repeat render (images/scroll) |
+| --- | --- | --- |
+| Style | 1.7 s | 0.6 s |
+| Layout | 0.13 s | 0.08 s |
+| Paint | 0.02 s | 0.02 s |
+
+These are desktop-class Node numbers; mobile devices will be slower. Coverage remains honest: pages built by JavaScript will still show the script-required notice.
 
 ## Methodology notes
 

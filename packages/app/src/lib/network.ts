@@ -27,6 +27,7 @@ const PROXY_MESSAGES: Record<string, string> = {
   unsupported_type: 'This file type cannot be displayed by the browser engine.',
   upstream_error: 'The site could not be reached.',
   bad_url: 'The address is not valid.',
+  rate_limited: 'Too many requests from this address. Wait a moment and try again.',
 };
 
 export function describeProxyError(code: string, fallback?: string): string {
@@ -90,8 +91,9 @@ export async function proxyFetch(url: string, signal?: AbortSignal): Promise<Res
 export async function fetchTextResource(url: string, signal?: AbortSignal): Promise<string> {
   try {
     const res = await proxyFetch(url, signal);
-    const type = res.headers.get('content-type') || '';
-    if (!/text\/css|text\/plain/i.test(type)) return '';
+    const type = (res.headers.get('content-type') || '').toLowerCase();
+    // Stylesheets are often served with unusual text types; accept any text-ish response.
+    if (type && !/text\/|css|javascript|ecmascript|json|xml|octet-stream/.test(type)) return '';
     return await res.text();
   } catch {
     return '';

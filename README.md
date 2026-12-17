@@ -8,7 +8,7 @@ Quadton Browser is a privacy-first web browser with its own rendering engine, wr
 - Live site (Vercel free tier): <https://quadton-browser.vercel.app>
 - Licence: MIT
 - Version: 1.0.0-alpha.1
-- Owner: Genesis, Quadton
+- Owner: Genesis (Bunny), Quadton
 
 > **Alpha status.** This is a working v1 alpha, not a replacement for a mainstream browser. Read [What works and what does not](#what-works-and-what-does-not) before you try it on real sites.
 
@@ -18,35 +18,36 @@ Quadton Browser is a privacy-first web browser with its own rendering engine, wr
 
 - **Own engine** (`@quadton/engine`, pure TypeScript, no DOM or browser code):
   - HTML tokenizer and tree-building parser with error recovery, implicit end tags, entities, void and raw-text elements, and a small DOM API.
-  - CSS tokenizer, parser, selectors, specificity, cascade, inheritance, shorthands, custom properties (`var()`), `@media` including `prefers-color-scheme`, computed styles, colours, lengths and units.
-  - Layout: block flow, inline and inline-block, lists, tables (including `colspan`, `border-collapse`, `border-spacing`), flexbox basics (row/column, wrap, grow/shrink, `gap`, alignment), absolute and fixed positioning, images with intrinsic size and `max-width`.
-  - Paint: a backend-agnostic command list (filled rounded rectangles, text, images, clips, transforms) executed on a 2D canvas.
+  - CSS tokenizer, parser, selectors (including `:is()`, `:where()`, `:not()`, `:has()`, attribute and structural pseudo-classes), specificity, cascade, inheritance, shorthands, custom properties (`var()`, case-sensitive names), `calc()`, `@media` width and `prefers-color-scheme` queries, `light-dark()`, `@supports`/`@layer` as transparent blocks, computed styles, colours (`hex`, `rgb`, `hsl`, named, `light-dark()`), lengths in `px`, `%`, `em`, `rem`, `vw`, `vh`.
+  - External stylesheets: every `<link rel="stylesheet">` and `@import` chain resolved against the page URL and applied in cascade order, plus inline `style=""` attributes, with a full user-agent default sheet (headings, margins, lists, links, code/pre, tables, form controls, images `max-width:100%`).
+  - Layout: block flow, inline and inline-block, mixed inline runs, lists with markers, tables (including `colspan`, `border-collapse`, `border-spacing`), flexbox basics (row/column, wrap, grow/shrink/basis, `gap`, alignment), basic CSS grid columns (`fr`/`px`/`%`/`auto`, `gap`, `grid-column` span), basic floats with inline content narrowing beside them, relative/absolute/fixed positioning with `z-index`, `overflow` clipping, images sized from HTML attributes and CSS without upscaling, `min/max-width`.
+  - Paint: a backend-agnostic command list (filled rounded rectangles, rounded borders, `linear-gradient` backgrounds, `box-shadow`, `opacity` groups, `visibility`, clips, text, images, transforms) executed on a 2D canvas.
   - Reader extraction (`extractReader`) and a reader page builder (`buildReaderPage`).
   - Synchronous `renderHTML` and an incremental `RenderSession` for streaming pages.
 - **Shell** (plain TypeScript + hand-written CSS, small bundle):
-  - Tab strip with close, switch, middle-click close and drag to reorder; new tab, private tab; favicon glyphs and loading spinner.
-  - Omnibox with history suggestions, search fallback and internal page shortcuts; back, forward, reload and stop.
+  - Tab strip with close, switch, middle-click close, drag to reorder and a tab switcher popover for many tabs; home, new tab, private tab; favicon glyphs and loading spinner.
+  - Omnibox with history suggestions, search fallback and internal page shortcuts; home, back, forward, reload and stop; command palette button; a consistent inline SVG icon set with tooltips and accessible labels on every icon-only button.
   - Bookmarks, history, downloads list, find in page with highlights, zoom (50%–250%, per site), reader mode, command palette, keyboard shortcuts.
   - Light and dark themes that follow the system by default and can be switched; brand colours: light grey `#F5F5F7` with sky blue `#5AC8FA`, dark grey with banana yellow `#FBD020`.
   - Privacy: bundled tracker/ad blocklist with optional remote update, per-site and global counters, per-site blocked-host explanation, private tabs that store nothing, site-data manager with per-site clear, image permission per site, HTTPS-first, no telemetry, cookies never stored.
   - Streaming render: HTML is parsed and painted as chunks arrive, CSS and images load after first paint, images below the first screen load lazily.
 - **Built-in pages and demos**, all rendered by the Quadton engine on canvas (controls are accessible DOM buttons placed over the engine-drawn controls):
   - `quadton://settings`, `history`, `bookmarks`, `downloads`, `privacy`, `sitedata`, `gallery`, `about`, `shortcuts`
-  - Error pages: blocked private address, blocked host, bad scheme, blocked port, DNS failure, timeout, too large, too many redirects, unsupported type, proxy unavailable, upstream error
+  - Error pages: blocked private address, blocked host, bad scheme, blocked port, DNS failure, timeout, too large, too many redirects, unsupported type, proxy unavailable, rate limited, script-required page notice, upstream error
   - Demo gallery: article with reader mode (`demo/article`), shop grid with flexbox (`demo/shop`), forms and tables (`demo/forms`), CSS showcase (`demo/css`), long page (`demo/long`), image page (`demo/images`), error sample (`demo/error`).
-- **Fetch proxy** (`server/proxy-core.mjs`, shared by the local Node server and the Vercel function `api/proxy.js`): GET only, http/https only, ports 80/443 only, no credentials in URLs, private/loopback/link-local/CGNAT/multicast/reserved IPv4 and IPv6 blocked after DNS lookup with the connection pinned to the validated address, redirects re-validated (max 5), 10 s timeout, 4 MB download cap and 2 MB text cap, strict content-type allowlist, upstream response headers replaced by a safe allowlist, `Set-Cookie` and `Referer` never passed, `DNT: 1` and `Sec-GPC: 1` always sent.
+- **Fetch proxy** (`server/proxy-core.mjs`, shared by the local Node server and the Vercel function `api/proxy.js`): GET only, http/https only, ports 80/443 only, no credentials in URLs, private/loopback/link-local/CGNAT/multicast/reserved IPv4 and IPv6 blocked after DNS lookup with the connection pinned to the validated address, redirects re-validated (max 5), 10 s timeout, 4 MB download cap and 2 MB text cap, a best-effort per-IP rate limit (300 requests per minute, `429 rate_limited` with `Retry-After`), strict content-type allowlist, upstream response headers replaced by a safe allowlist, `Set-Cookie` and `Referer` never passed, `DNT: 1` and `Sec-GPC: 1` always sent.
 
 ### Not in v1 alpha (honest limits)
 
 - **No JavaScript execution in pages.** Pages that need scripts (most web apps, many shops and news sites) render incompletely or not at all. Reader mode and the demo gallery work offline.
 - **No form submission.** Form controls are drawn and visible, but you cannot type into or submit them.
-- **CSS subset.** No CSS grid, floats, gradients, shadows, transitions, animations, pseudo-elements (`::before`, `::after`, `:hover`), `@font-face` or web fonts, `overflow` clipping or sticky positioning. Unknown properties are ignored.
+- **CSS subset.** Layout covers basic CSS grid columns, basic floats, flexbox basics and positioning, but not full grid areas/auto-placement, float shapes, `columns`, `sticky` or `overflow:auto` scrolling inside a page. No transitions, animations, pseudo-elements (`::before`, `::after`, `:hover`/`:focus` never match), `@font-face` or web fonts. Unknown properties are ignored. Real pages with many stylesheets take a moment to style (about 1–2 s for a page the size of github.com on first load in the browser).
 - **No video, audio, canvas or embedded frames** from pages.
 - **No favicon downloads.** Tabs use simple glyph icons instead.
 - **No session restore, no sync, no accounts, no extensions store.**
 - **Hybrid shell, stated plainly.** Internal pages, error pages and demos are rendered by the engine on a canvas; their clickable controls are real DOM `<button>` elements positioned over the canvas from the engine layout. The new-tab page, the first-run landing screen and the benchmark view are ordinary DOM views styled by the shell. Links on canvas pages are hit-tested from the engine layout.
 - **Blocklist size.** The bundled list has under 200 curated domains, not hundreds of thousands. "Update from URL" can add up to 25,000 domains from a hosts-format list through the proxy.
-- **The fetch proxy is open to non-browser clients.** It validates destinations and protects private networks, but it does not authenticate callers or hide your IP from sites (sites see the proxy's address). It is not a VPN or an anonymity network. For a busy public deployment, add rate limiting at the platform or edge.
+- **The fetch proxy is open to non-browser clients.** It validates destinations, protects private networks and applies a best-effort per-IP rate limit (300 requests per minute per instance; serverless instances each keep their own window), but it does not authenticate callers or hide your IP from sites (sites see the proxy's address). It is not a VPN or an anonymity network.
 - **Downloads** are handed to the browser's normal download manager; large files over 12 MB are refused.
 - **Desktop-first layout.** The shell is responsive, but small screens are not the main target of v1 alpha.
 
@@ -99,13 +100,13 @@ Measured on 2026-12-17 in the build container (Node v24.22.1, median of 7 runs) 
 
 | Stage | Node time | Alpha target |
 | --- | --- | --- |
-| Parse | 2.77 ms | 6 ms |
-| Style | 46.76 ms | 20 ms |
-| Layout | 36.39 ms | 20 ms |
-| Paint | 6.04 ms | 6 ms |
-| **Total** | **123.62 ms** | **60 ms** |
+| Parse | 1.73 ms | 6 ms |
+| Style | 32.10 ms | 20 ms |
+| Layout | 32.92 ms | 20 ms |
+| Paint | 7.61 ms | 6 ms |
+| **Total** | **86.21 ms** | **60 ms** |
 
-Shell bundle (built assets): JavaScript 278.1 KB raw / 83.5 KB gzip; CSS 19.5 KB raw / 4.3 KB gzip.
+Shell bundle (built assets): JavaScript 297.0 KB raw / 89.7 KB gzip; CSS 22.4 KB raw / 5.0 KB gzip.
 
 Honest reading: parse and paint are inside target; **style and layout are over target** on this stress document (mostly text measurement in style and inline layout in Node) and are the main performance work on the roadmap. Browser numbers on your own device are on `quadton://bench`, which also compares the same budgets. Methodology and budgets are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
@@ -128,8 +129,8 @@ More: [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md) · [Roa
 
 Vitest covers the engine (HTML tokenizer/parser, CSS, cascade, layout, paint, reader, hit testing, streaming session), the fetch proxy core (URL/IP validation, headers, limits, redirects, error mapping, handler) and the blocklist parser/matcher.
 
-- 6 test files, 156 tests passing on 2026-12-17.
-- Coverage: statements 88.93%, branches 79.25%, functions 91%, lines 88.93% (thresholds: lines 70, functions 75, statements 70).
+- 7 test files, 185 tests passing on 2026-12-17, including real-world coverage: user-agent defaults, links, external stylesheets and `@import`, inline styles, `light-dark()`, `@supports`/`@layer`, mixed inline runs, images, floats, grid basics, flex wrap, positioning, CSS variables, `calc()`, media queries, `:has()`, font shorthand, gradients, opacity, box-shadow, visibility, overflow clips, `noscript`, lazy `data-src`, and the proxy rate limit.
+- Coverage thresholds: lines 70, functions 75, statements 70 (run `npm test` for the current numbers; new tests raised engine coverage).
 - GitHub Actions workflow `.github/workflows/ci.yml` runs on pushes and pull requests to `main`: `npm ci`, lint, typecheck, test, build, benchmark smoke run.
 
 ## Licence

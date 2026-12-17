@@ -29,15 +29,25 @@ export class QNode {
   get lastChild(): QNode | null {
     return this.childNodes[this.childNodes.length - 1] ?? null;
   }
+  private _siblingIndex: number | undefined;
+  private siblingIndex(): number {
+    const p = this.parentNode;
+    if (!p) return -1;
+    const arr = p.childNodes;
+    let i = this._siblingIndex;
+    if (i === undefined || arr[i] !== this) {
+      i = arr.indexOf(this);
+      this._siblingIndex = i >= 0 ? i : undefined;
+    }
+    return i;
+  }
   get previousSibling(): QNode | null {
-    if (!this.parentNode) return null;
-    const i = this.parentNode.childNodes.indexOf(this);
-    return i > 0 ? this.parentNode.childNodes[i - 1] : null;
+    const i = this.siblingIndex();
+    return i > 0 ? this.parentNode!.childNodes[i - 1] : null;
   }
   get nextSibling(): QNode | null {
-    if (!this.parentNode) return null;
-    const i = this.parentNode.childNodes.indexOf(this);
-    return i >= 0 ? this.parentNode.childNodes[i + 1] ?? null : null;
+    const i = this.siblingIndex();
+    return i >= 0 ? this.parentNode!.childNodes[i + 1] ?? null : null;
   }
   get children(): QElement[] {
     return this.childNodes.filter((n): n is QElement => n.nodeType === ELEMENT_NODE);
@@ -193,15 +203,19 @@ export class QElement extends QNode {
     this.attributes['id'] = value;
   }
 
+  private _classCache: string[] | null = null;
+
   get className(): string {
     return this.attributes['class'] ?? '';
   }
   set className(value: string) {
     this.attributes['class'] = value;
+    this._classCache = null;
   }
 
   get classList(): string[] {
-    return this.className.split(/\s+/).filter(Boolean);
+    if (!this._classCache) this._classCache = this.className.split(/\s+/).filter(Boolean);
+    return this._classCache;
   }
 
   getAttribute(name: string): string | null {
@@ -212,10 +226,14 @@ export class QElement extends QNode {
     return name.toLowerCase() in this.attributes;
   }
   setAttribute(name: string, value: string): void {
-    this.attributes[name.toLowerCase()] = String(value);
+    const key = name.toLowerCase();
+    this.attributes[key] = String(value);
+    if (key === 'class') this._classCache = null;
   }
   removeAttribute(name: string): void {
-    delete this.attributes[name.toLowerCase()];
+    const key = name.toLowerCase();
+    delete this.attributes[key];
+    if (key === 'class') this._classCache = null;
   }
 
   get href(): string | null {

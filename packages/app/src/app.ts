@@ -67,6 +67,7 @@ const INTERNAL_LABELS: Record<string, string> = {
 const SHELL = `
   <header class="chrome">
     <div class="tabstrip">
+      <button class="icon-btn tab-switch-btn" id="tabsSwitchBtn" data-cmd="tabs" title="List all tabs" aria-label="List all tabs">${svgIcon('tabs', 16)}</button>
       <div class="tabs" id="tabs" role="tablist" aria-label="Tabs"></div>
       <button class="icon-btn new-tab-btn" data-cmd="new-tab" title="New tab (Ctrl+T)" aria-label="New tab">${svgIcon('plus', 16)}</button>
       <div class="chrome-spacer"></div>
@@ -74,6 +75,7 @@ const SHELL = `
     </div>
     <div class="toolbar">
       <div class="nav-btns">
+        <button class="icon-btn" id="homeBtn" data-cmd="home" title="Home (new tab)" aria-label="Home">${svgIcon('home')}</button>
         <button class="icon-btn" id="backBtn" data-cmd="back" title="Back (Alt+Left)" aria-label="Back">${svgIcon('back')}</button>
         <button class="icon-btn" id="forwardBtn" data-cmd="forward" title="Forward (Alt+Right)" aria-label="Forward">${svgIcon('forward')}</button>
         <button class="icon-btn" id="reloadBtn" data-cmd="reload" title="Reload (Ctrl+R)" aria-label="Reload">${svgIcon('reload')}</button>
@@ -83,14 +85,15 @@ const SHELL = `
           <button class="shield-btn" id="shieldBtn" data-cmd="shield" title="Privacy for this site" aria-label="Privacy for this site">${svgIcon('shield', 17)}<span class="shield-count" id="shieldCount" hidden>0</span></button>
           <span class="omni-icon" id="omniIcon" aria-hidden="true">${svgIcon('globe', 15)}</span>
           <input class="omni-input" id="omniInput" type="text" placeholder="Search with DuckDuckGo or type an address" aria-label="Address and search bar" autocomplete="off" autocapitalize="off" spellcheck="false" />
-          <span class="omni-zoom" id="zoomChip" data-cmd="zoom-reset" role="button" hidden title="Zoom level (click to reset)">100%</span>
+          <button class="omni-zoom" id="zoomChip" type="button" data-cmd="zoom-reset" hidden title="Zoom level (click to reset)" aria-label="Reset zoom to 100%">100%</button>
           <button class="icon-btn omni-btn" id="readerBtn" data-cmd="reader" title="Reader mode" aria-label="Reader mode" hidden>${svgIcon('reader', 17)}</button>
           <button class="icon-btn omni-btn" id="bookmarkBtn" data-cmd="bookmark" title="Bookmark this page (Ctrl+B)" aria-label="Bookmark this page">${svgIcon('star', 17)}</button>
         </div>
         <div class="suggestions" id="suggestions" role="listbox" aria-label="Address suggestions" hidden></div>
       </div>
       <div class="tool-btns">
-        <button class="icon-btn" data-cmd="downloads" title="Downloads" aria-label="Downloads">${svgIcon('download')}</button>
+        <button class="icon-btn" data-cmd="palette" title="Command palette (Ctrl+K)" aria-label="Command palette">${svgIcon('command')}</button>
+        <button class="icon-btn" data-cmd="downloads" title="Downloads (Ctrl+J)" aria-label="Downloads">${svgIcon('download')}</button>
         <button class="icon-btn" id="menuBtn" data-cmd="menu" title="Menu" aria-label="Menu">${svgIcon('menu')}</button>
       </div>
     </div>
@@ -107,10 +110,11 @@ const SHELL = `
     <div class="views" id="views"></div>
     <div class="popover shield-pop" id="shieldPop" hidden></div>
     <div class="popover menu-pop" id="menuPop" hidden></div>
+    <div class="popover menu-pop tabs-pop" id="tabsPop" hidden></div>
     <section class="landing" id="landing" hidden aria-label="Welcome to Quadton Browser"></section>
   </main>
   <div class="palette-backdrop" id="palette" hidden>
-    <div class="palette" role="dialog" aria-label="Command palette">
+    <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
       <div class="palette-input-wrap">
         <span class="palette-search" aria-hidden="true">${svgIcon('search', 17)}</span>
         <input id="paletteInput" type="text" placeholder="Type a command or an address" aria-label="Command palette" autocomplete="off" spellcheck="false" />
@@ -149,6 +153,7 @@ export class BrowserApp implements PageViewHost {
   private findCount!: HTMLElement;
   private shieldPop!: HTMLElement;
   private menuPop!: HTMLElement;
+  private tabsPop!: HTMLElement;
   private landing!: HTMLElement;
   private paletteBackdrop!: HTMLElement;
   private paletteInput!: HTMLInputElement;
@@ -203,6 +208,7 @@ export class BrowserApp implements PageViewHost {
     this.findCount = q('findCount');
     this.shieldPop = q('shieldPop');
     this.menuPop = q('menuPop');
+    this.tabsPop = q('tabsPop');
     this.landing = q('landing');
     this.paletteBackdrop = q('palette');
     this.paletteInput = q<HTMLInputElement>('paletteInput');
@@ -225,6 +231,10 @@ export class BrowserApp implements PageViewHost {
       }
       if (this.menuPop.hidden === false && !this.menuPop.contains(target as Node) && !this.menuBtn.contains(target as Node)) {
         this.menuPop.hidden = true;
+      }
+      const tabsSwitchBtn = this.root.querySelector('#tabsSwitchBtn');
+      if (this.tabsPop.hidden === false && !this.tabsPop.contains(target as Node) && !(tabsSwitchBtn && tabsSwitchBtn.contains(target as Node))) {
+        this.tabsPop.hidden = true;
       }
       if (this.suggestionsEl.hidden === false && !this.suggestionsEl.contains(target as Node) && !this.omniInput.contains(target as Node)) {
         this.hideSuggestions();
@@ -692,6 +702,7 @@ export class BrowserApp implements PageViewHost {
     }
     if (!this.shieldPop.hidden) this.openShield();
     if (!this.menuPop.hidden) this.openMenu();
+    if (!this.tabsPop.hidden) this.openTabSwitcher();
   }
 
   // -------------------------------------------------------------------------
@@ -852,6 +863,7 @@ export class BrowserApp implements PageViewHost {
   private closePopovers(): void {
     this.shieldPop.hidden = true;
     this.menuPop.hidden = true;
+    this.tabsPop.hidden = true;
   }
 
   private renderPopover(el: HTMLElement, items: PopoverItem[]): void {
@@ -986,6 +998,35 @@ export class BrowserApp implements PageViewHost {
     this.menuPop.hidden = false;
   }
 
+  openTabSwitcher(): void {
+    this.closePopovers();
+    if (!this.tabs.length) return;
+    const items: PopoverItem[] = this.tabs.map((t) => {
+      const s = t.view.status;
+      const title = s.title || t.entries[t.index].title || (t.isPrivate ? 'Private tab' : 'New tab');
+      return {
+        label: title.length > 42 ? title.slice(0, 41) + '\u2026' : title,
+        icon: t.isPrivate ? 'private' : 'globe',
+        hint: t.id === this.activeId ? 'Active' : prettyUrl(this.currentUrlForTab(t)),
+        checked: t.id === this.activeId,
+        run: () => this.setActive(t.id),
+      };
+    });
+    items.push({ sep: true }, { label: 'New tab', icon: 'plus', hint: 'Ctrl+T', run: () => this.newTab(internalUrl('newtab'), { isPrivate: false, activate: true }) }, { label: 'New private tab', icon: 'private', hint: 'Ctrl+Shift+P', run: () => this.newTab(internalUrl('newtab'), { isPrivate: true, activate: true }) });
+    this.renderPopover(this.tabsPop, items);
+    const tabsSwitchBtn = this.root.querySelector('#tabsSwitchBtn');
+    if (tabsSwitchBtn) {
+      const rect = tabsSwitchBtn.getBoundingClientRect();
+      this.tabsPop.style.left = `${Math.max(8, rect.left)}px`;
+    }
+    this.tabsPop.hidden = false;
+  }
+
+  private currentUrlForTab(t: Tab): string {
+    const s = t.view.status;
+    return s.url || t.entries[t.index].url;
+  }
+
   // -------------------------------------------------------------------------
   // Command palette
   // -------------------------------------------------------------------------
@@ -1068,11 +1109,15 @@ export class BrowserApp implements PageViewHost {
     return items.slice(0, 24);
   }
 
+  private paletteReturnFocus: HTMLElement | null = null;
+
   openPalette(): void {
     this.closePopovers();
+    this.paletteReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.paletteOpen = true;
     this.paletteBackdrop.hidden = false;
     this.paletteInput.value = '';
+    this.paletteIndex = 0;
     this.renderPalette();
     this.paletteInput.focus();
   }
@@ -1081,6 +1126,15 @@ export class BrowserApp implements PageViewHost {
     this.paletteOpen = false;
     this.paletteBackdrop.hidden = true;
     this.paletteInput.blur();
+    const back = this.paletteReturnFocus;
+    this.paletteReturnFocus = null;
+    if (back && document.contains(back)) {
+      try {
+        back.focus({ preventScroll: true });
+      } catch {
+        // ignore
+      }
+    }
   }
 
   private renderPalette(): void {
@@ -1165,6 +1219,10 @@ export class BrowserApp implements PageViewHost {
     } else if (e.key === 'Escape') {
       e.preventDefault();
       this.closePalette();
+    } else if (e.key === 'Tab') {
+      // Keep keyboard focus inside the modal palette.
+      e.preventDefault();
+      this.paletteInput.focus();
     }
   }
 
@@ -1335,6 +1393,16 @@ export class BrowserApp implements PageViewHost {
       case 'stop':
         this.activeView().stop();
         break;
+      case 'home':
+        this.newTab(internalUrl('newtab'), { isPrivate: this.isPrivate(), activate: true });
+        break;
+      case 'palette':
+        this.openPalette();
+        break;
+      case 'tabs':
+        if (this.tabsPop.hidden) this.openTabSwitcher();
+        else this.tabsPop.hidden = true;
+        break;
       case 'shield':
         if (this.shieldPop.hidden) this.openShield();
         else this.shieldPop.hidden = true;
@@ -1418,8 +1486,11 @@ export class BrowserApp implements PageViewHost {
       const nt = this.activeTab()?.newtabPane.querySelector('input');
       if (nt instanceof HTMLInputElement) nt.focus();
     };
-    const landingContent = h('div', { class: 'landing-card', role: 'dialog', 'aria-label': 'Welcome to Quadton Browser' },
-      h('img', { class: 'landing-banner', src: '/brand/banner-dark.svg', alt: 'Quadton Browser' }),
+    const landingContent = h('div', { class: 'landing-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Welcome to Quadton Browser' },
+      h('div', { class: 'landing-banner-wrap' },
+        h('img', { class: 'landing-icon', src: '/brand/icon.svg', alt: '', width: 40, height: 40 }),
+        h('img', { class: 'landing-banner', src: this.currentTheme === 'dark' ? '/brand/banner-dark.svg' : '/brand/banner-light.svg', alt: 'Quadton Browser' }),
+      ),
       h('h1', { class: 'landing-title', text: 'A calm browser with its own engine' }),
       h('p', { class: 'landing-text', text: 'Quadton Browser renders pages with the Quadton engine on a canvas. No iframes, no scripts from strangers, no telemetry, and no cookies stored on your device.' }),
       h('div', { class: 'landing-points' },
@@ -1466,9 +1537,15 @@ export class BrowserApp implements PageViewHost {
         this.omniInput.blur();
         return;
       }
-      if (!this.shieldPop.hidden || !this.menuPop.hidden) {
+      if (!this.shieldPop.hidden || !this.menuPop.hidden || !this.tabsPop.hidden) {
         e.preventDefault();
         this.closePopovers();
+        return;
+      }
+      if (!this.landing.hidden) {
+        e.preventDefault();
+        this.store.markOnboarded();
+        this.landing.hidden = true;
         return;
       }
       if (this.findOpen) {

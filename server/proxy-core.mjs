@@ -23,6 +23,8 @@ export const DEFAULT_LIMITS = {
   maxHtmlBytes: 2 * 1024 * 1024,
   maxRedirects: 5,
   maxUrlLength: 2048,
+  rateWindowMs: 60_000,
+  rateMax: 300,
 };
 
 export const USER_AGENT = 'QuadtonBrowser/1.0 (alpha; privacy-first; +https://github.com/quadton/quadton-browser)';
@@ -50,6 +52,7 @@ export const ERROR_STATUS = {
   method_not_allowed: 405,
   origin_not_allowed: 403,
   missing_url: 400,
+  rate_limited: 429,
 };
 
 export const ERROR_MESSAGES = {
@@ -67,6 +70,7 @@ export const ERROR_MESSAGES = {
   method_not_allowed: 'Only GET requests are supported.',
   origin_not_allowed: 'Cross-origin requests to the proxy are not allowed.',
   missing_url: 'No address was given.',
+  rate_limited: 'Too many requests from this address. Wait a moment and try again.',
 };
 
 function fail(code, extra = {}) {
@@ -438,6 +442,30 @@ export function createProxyHandler(options = {}) {
   const limits = { ...DEFAULT_LIMITS, ...(options.limits || {}) };
   const doFetch = options.fetchUpstream || fetchUpstream;
   const extraOrigins = new Set((options.allowedOrigins || []).map((o) => String(o).toLowerCase()));
+  // Per-IP sliding window. Best effort on serverless (each instance keeps its own window).
+  const windows = new Map();
+  const clientIp = (req) => {
+    const fwd = headerValue(req.headers, 'x-forwarded-for').split(',')[0].trim();
+    if (fwd) return fwd;
+    const real = headerValue(req.headers, 'x-real-ip').trim();
+    if (real) return real;
+    const sock = req.socket && req.socket.remoteAddress ? String(req.socket.remoteAddress) : '';
+    return sock || 'unknown';
+  };
+  const takeToken = (ip) => {
+    const now = Date.now();
+    let entry = windows.get(ip);
+    if (!entry || now >= entry.resetAt) {
+      entry = { count: 0, resetAt: now + limits.rateWindowMs };
+      windows.set(ip, entry);
+    }
+    if (windows.size > 5000) {
+      for (const [key, val] of windows) if (now >= val.resetAt) windows.delete(key);
+      if (windows.size > 5000) windows.clear();
+    }
+    entry.count++;
+    return { allowed: entry.count <= limits.rateMax, retryAfter: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
+  };
 
   const originAllowed = (req) => {
     const origin = headerValue(req.headers, 'origin');
@@ -475,6 +503,13 @@ export function createProxyHandler(options = {}) {
     if (!originAllowed(req)) {
       sendJson(403, { error: 'origin_not_allowed', message: ERROR_MESSAGES.origin_not_allowed });
       return;
+    }
+    if (limits.rateMax > 0) {
+      const gate = takeToken(clientIp(req));
+      if (!gate.allowed) {
+        sendJson(429, { error: 'rate_limited', message: ERROR_MESSAGES.rate_limited }, { 'x-quadton-error': 'rate_limited', 'retry-after': String(gate.retryAfter) });
+        return;
+      }
     }
     let target = '';
     try {

@@ -49,6 +49,7 @@ export function layoutHTML(html: string, options: RenderOptions): { document: QD
     viewportHeight: options.viewportHeight,
     prefersColorScheme: options.prefersColorScheme,
     stylesheets: options.stylesheets,
+    baseUrl: options.baseUrl,
     extraCss: options.extraCss,
     uaStylesheet: options.uaStylesheet,
   };

@@ -95,7 +95,7 @@ export function internalCss(themeName: 'light' | 'dark'): string {
   .group-title { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin: 18px 0 2px 2px; }
   .empty { text-align: center; padding: 38px 20px 30px 20px; color: var(--muted); }
   .empty-title { display: block; font-size: 17px; font-weight: 700; color: var(--ink); margin-bottom: 6px; }
-  .empty-art { display: block; width: 54px; height: 54px; border-radius: 18px; background-color: var(--chip); margin: 0 auto 14px auto; }
+  .empty-art { display: block; width: 54px; height: 54px; border-radius: 18px; background-color: var(--chip); margin: 0 auto 14px auto; opacity: 0.92; }
   .stat-grid { display: flex; flex-wrap: wrap; margin: 0 -8px 12px -8px; }
   .stat { flex: 1 1 170px; background-color: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; margin: 8px; }
   .stat-value { display: block; font-size: 30px; font-weight: 800; letter-spacing: -0.02em; }
@@ -111,6 +111,7 @@ export function internalCss(themeName: 'light' | 'dark'): string {
   .hero { text-align: center; padding: 26px 20px 30px 20px; }
   .hero-art { display: inline-block; width: 76px; height: 76px; border-radius: 24px; background-color: var(--chip); margin-bottom: 16px; }
   .hero-art.bad { background-color: var(--surface-2); }
+  .hero-art-img { display: inline-block; width: 76px; height: 76px; border-radius: 24px; background-color: var(--surface-2); margin-bottom: 16px; opacity: 0.92; }
   .hero h1 { font-size: 30px; margin-bottom: 8px; }
   .hero p { color: var(--muted); max-width: 520px; margin: 0 auto 10px auto; }
   .hero-code { font-size: 12px; color: var(--muted); margin-bottom: 20px; }
@@ -268,7 +269,7 @@ export function historyPage(ctx: { theme: 'light' | 'dark'; state: PersistedStat
   const entries = ctx.state.history.slice(0, 200);
   let body = `<h1>History</h1><p class="lede">${ctx.state.history.length} entries, stored only in this browser. Private tabs never add entries here.</p>`;
   if (!entries.length) {
-    body += `<div class="card empty"><span class="empty-art"></span><span class="empty-title">No history yet</span>Pages you visit in a normal tab will show up here.</div>`;
+    body += `<div class="card empty"><img class="empty-art" src="/brand/icon.svg" alt=""><span class="empty-title">No history yet</span>Pages you visit in a normal tab will show up here.</div>`;
   } else {
     body += `<div class="card" style="padding-top: 8px; padding-bottom: 8px;">`;
     let lastDay = '';
@@ -300,7 +301,7 @@ export function bookmarksPage(ctx: { theme: 'light' | 'dark'; state: PersistedSt
   const items = ctx.state.bookmarks;
   let body = `<h1>Bookmarks</h1><p class="lede">${items.length} bookmark${items.length === 1 ? '' : 's'}. Press Ctrl/Cmd+B or use the star to bookmark a page.</p>`;
   if (!items.length) {
-    body += `<div class="card empty"><span class="empty-art"></span><span class="empty-title">No bookmarks yet</span>Open a page and select the star in the toolbar.</div>`;
+    body += `<div class="card empty"><img class="empty-art" src="/brand/icon.svg" alt=""><span class="empty-title">No bookmarks yet</span>Open a page and select the star in the toolbar.</div>`;
   } else {
     body += `<div class="card" style="padding-top: 8px; padding-bottom: 8px;">`;
     items.forEach((b, i) => {
@@ -324,7 +325,7 @@ export function downloadsPage(ctx: { theme: 'light' | 'dark'; state: PersistedSt
   const items = ctx.state.downloads;
   let body = `<h1>Downloads</h1><p class="lede">${items.length} download${items.length === 1 ? '' : 's'}. Files are saved by your browser; this list is kept locally.</p>`;
   if (!items.length) {
-    body += `<div class="card empty"><span class="empty-art"></span><span class="empty-title">No downloads yet</span>Select a link to a PDF, ZIP or other file to download it through the proxy.</div>`;
+    body += `<div class="card empty"><img class="empty-art" src="/brand/icon.svg" alt=""><span class="empty-title">No downloads yet</span>Select a link to a PDF, ZIP or other file to download it through the proxy.</div>`;
   } else {
     body += `<div class="card" style="padding-top: 8px; padding-bottom: 8px;">`;
     items.forEach((d, i) => {
@@ -491,6 +492,10 @@ export function errorInfo(code: string, url: string, extra?: string): ErrorInfo 
       return { code, title: 'This address is not valid', message: 'The address is malformed. Check it and try again.', url, detail: extra };
     case 'network_error':
       return { code, title: 'You appear to be offline', message: 'The fetch proxy could not be reached. Check your connection and try again.', url, detail: extra };
+    case 'rate_limited':
+      return { code, title: 'Too many requests', message: 'The fetch proxy limits how many requests one address can make each minute. Wait a few seconds, then try again.', url, detail: extra };
+    case 'script_required':
+      return { code, title: 'This page needs JavaScript', message: 'The page sent almost no HTML content and depends on scripts to build itself. Quadton does not run page scripts, so there is nothing to show. Try another address or open the gallery to see pages that work without scripts.', url };
     case 'upstream_error':
     default:
       return { code, title: 'The site could not be reached', message: 'The site refused the request or returned an error. It may be down, or it may block automated fetches.', url, detail: extra };
@@ -500,7 +505,7 @@ export function errorInfo(code: string, url: string, extra?: string): ErrorInfo 
 export function errorPage(info: ErrorInfo, theme: 'light' | 'dark'): string {
   const body = `
     <div class="hero">
-      <span class="hero-art bad"></span>
+      <img class="hero-art-img" src="/brand/icon.svg" alt="">
       <h1>${escapeHtml(info.title)}</h1>
       <p>${escapeHtml(info.message)}</p>
       <div class="hero-code mono">${escapeHtml(info.code)}${info.url ? ` \u00b7 ${escapeHtml(prettyUrl(info.url))}` : ''}</div>
@@ -558,7 +563,7 @@ export function aboutPage(theme: 'light' | 'dark'): string {
     </div>
     <div class="card">
       <h2>Honest limits of v1 alpha</h2>
-      <p class="small muted">No JavaScript execution, no forms submission, no CSS grid, floats, gradients, shadows, animations or pseudo-elements. No video or audio. No real cookie support. The engine targets clear, static pages and the built-in pages.</p>
+      <p class="small muted">No JavaScript execution, no form submission, no animations or pseudo-elements, and no video or audio. Layout covers block, inline, flexbox basics, basic CSS grid columns, tables, floats and positioning. Styling covers external stylesheets and @import, CSS variables, calc(), media queries for width and colour scheme, gradients, shadows and opacity. Complex web apps that depend on scripts will still look incomplete.</p>
       <div>${btn('Read the privacy report', 'nav:quadton://privacy')}${btn('Open settings', 'nav:quadton://settings')}</div>
     </div>
   `;

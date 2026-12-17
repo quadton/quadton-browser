@@ -240,3 +240,28 @@ describe('proxy request handler', () => {
     }
   });
 });
+
+describe('proxy rate limit', () => {
+  it('limits requests per client IP and reports retry-after', async () => {
+    const fakeFetch = async (url: string): Promise<FetchResult> => ({ ok: true, status: 200, contentType: 'text/html; charset=utf-8', body: Buffer.from('<p>ok</p>'), finalUrl: url, headers: {} });
+    const handler = createProxyHandler({ fetchUpstream: fakeFetch, limits: { rateMax: 2, rateWindowMs: 60_000 } });
+    const run = async (ip: string) => {
+      const state = { status: 0, headers: {} as Record<string, string>, body: '' };
+      const res: ProxyResponse = {
+        writeHead(status, headers) { state.status = status; state.headers = headers; return res; },
+        end(body) { state.body = body ? Buffer.from(body).toString('utf8') : ''; return res; },
+      };
+      await handler({ method: 'GET', url: '/api/proxy?url=https%3A%2F%2Fexample.com%2F', headers: { host: 'x.test', 'x-forwarded-for': ip } }, res);
+      return state;
+    };
+    expect((await run('203.0.113.5')).status).toBe(200);
+    expect((await run('203.0.113.5')).status).toBe(200);
+    const limited = await run('203.0.113.5');
+    expect(limited.status).toBe(429);
+    expect(JSON.parse(limited.body).error).toBe('rate_limited');
+    expect(limited.headers['x-quadton-error']).toBe('rate_limited');
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+    // A different client address still has its own window.
+    expect((await run('203.0.113.6')).status).toBe(200);
+  });
+});

@@ -1,7 +1,7 @@
 // Cascade, specificity, inheritance and computed styles.
 
 import { QDocument, QElement, QNode, walkElements, ELEMENT_NODE } from '../dom';
-import { compareSpecificity, matchSpecificity, SelectorList } from './selectors';
+import { compareSpecificity, matchSpecificity, SelectorList, CompoundSelector } from './selectors';
 import {
   CSSDeclaration,
   CSSRule,
@@ -17,8 +17,8 @@ import { evaluateLength, LengthContext, parseColor, RGBA, colorToCss, BLACK } fr
 export const UA_STYLESHEET = `
 html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol, li, dl, dt, dd, blockquote, pre, table,
 thead, tbody, tfoot, tr, td, th, caption, figure, figcaption, section, article, aside, header,
-footer, nav, main, form, fieldset, legend, address, hr, menu, details, summary, center, dialog { display: block; }
-head, title, meta, link, style, script, noscript, template, base, param, source, track, datalist, option, optgroup { display: none; }
+footer, nav, main, form, fieldset, legend, address, hr, menu, details, summary, center, dialog, noscript { display: block; }
+head, title, meta, link, style, script, template, base, param, source, track, datalist, option, optgroup { display: none; }
 li { display: list-item; }
 table { display: table; border-spacing: 0; }
 thead { display: table-header-group; }
@@ -33,10 +33,10 @@ span, a, em, strong, b, i, u, s, del, ins, code, kbd, samp, var, small, big, sub
 img, svg, canvas, video, audio, iframe, input, select, textarea, button, meter, progress { display: inline-block; }
 [hidden] { display: none; }
 body { margin: 8px; }
-h1 { font-size: 2em; margin: 0.67em 0; font-weight: bold; }
-h2 { font-size: 1.5em; margin: 0.83em 0; font-weight: bold; }
+h1 { font-size: 2em; margin: 0.67em 0; font-weight: bold; line-height: 1.2; }
+h2 { font-size: 1.5em; margin: 0.83em 0; font-weight: bold; line-height: 1.25; }
 h3 { font-size: 1.17em; margin: 1em 0; font-weight: bold; }
-h4 { margin: 1.33em 0; font-weight: bold; }
+h4 { font-size: 1em; margin: 1.33em 0; font-weight: bold; }
 h5 { font-size: 0.83em; margin: 1.67em 0; font-weight: bold; }
 h6 { font-size: 0.67em; margin: 2.33em 0; font-weight: bold; }
 p { margin: 1em 0; }
@@ -44,20 +44,24 @@ blockquote { margin: 1em 40px; }
 ul, ol, menu { margin: 1em 0; padding-left: 40px; }
 ul { list-style-type: disc; }
 ol { list-style-type: decimal; }
+ul ul, ol ul { list-style-type: circle; }
 dl { margin: 1em 0; }
+dt { font-weight: bold; }
 dd { margin-left: 40px; }
-pre { font-family: monospace; white-space: pre; margin: 1em 0; }
-code, kbd, samp, tt { font-family: monospace; }
+pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre; margin: 1em 0; padding: 8px 10px; background-color: #f6f8fa; border-radius: 4px; overflow-x: auto; }
+code, kbd, samp, tt { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+code { background-color: #f3f4f6; padding: 1px 3px; border-radius: 3px; }
+pre code { background-color: transparent; padding: 0; }
 b, strong, th { font-weight: bold; }
 i, em, cite, dfn, var, address { font-style: italic; }
 small { font-size: smaller; }
 big { font-size: larger; }
 u, ins { text-decoration-line: underline; }
 s, strike, del { text-decoration-line: line-through; }
-a:any-link { color: #0b57d0; text-decoration-line: underline; }
+a:any-link { color: #0b57d0; text-decoration-line: underline; cursor: pointer; }
 th { text-align: center; }
 td, th { padding: 1px; vertical-align: middle; }
-hr { border: 1px solid #808080; margin: 0.5em auto; height: 0; }
+hr { border: 1px solid #d0d7de; margin: 0.5em auto; height: 0; }
 mark { background-color: #ffff00; color: #000000; }
 center { text-align: center; }
 input, button, select, textarea { font-family: sans-serif; font-size: 13.33px; color: #000000; background-color: #ffffff; }
@@ -65,8 +69,9 @@ button, input[type="submit"], input[type="button"], input[type="reset"] { displa
 input { border: 1px solid #767676; border-radius: 3px; padding: 2px 4px; }
 textarea { border: 1px solid #767676; padding: 2px 4px; white-space: pre-wrap; }
 select { border: 1px solid #767676; border-radius: 3px; padding: 2px 4px; background-color: #ffffff; }
-img { max-width: none; }
+img { max-width: 100%; }
 figure { margin: 1em 40px; }
+figcaption { font-size: smaller; }
 `;
 
 export interface ComputedStyle {
@@ -104,6 +109,8 @@ export interface StyleOptions {
   extraCss?: string[];
   /** Replace the built-in UA stylesheet (mostly for tests). */
   uaStylesheet?: string;
+  /** Base URL of the document, used to resolve relative stylesheet links and @import. */
+  baseUrl?: string;
 }
 
 interface CompiledRule {
@@ -113,12 +120,116 @@ interface CompiledRule {
   order: number;
 }
 
-type Priority = [number, number, number, number, number, number, number];
-
-function comparePriority(a: Priority, b: Priority): number {
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
-  return 0;
+/** Index rules by their rightmost selector key so real pages do not test every rule on every element. */
+interface RuleIndex {
+  byId: Map<string, CompiledRule[]>;
+  byClass: Map<string, CompiledRule[]>;
+  byTag: Map<string, CompiledRule[]>;
+  byAttr: Map<string, CompiledRule[]>;
+  universal: CompiledRule[];
 }
+
+/** Return false when the compound cannot be keyed (it must be tested for every element). */
+function indexKeysForCompound(compound: CompoundSelector, keys: string[], depth = 0): boolean {
+  if (depth > 3) return false;
+  if (compound.ids?.length) {
+    for (const id of compound.ids) keys.push(`#${id}`);
+    return true;
+  }
+  if (compound.id) {
+    keys.push(`#${compound.id}`);
+    return true;
+  }
+  if (compound.classes.length) {
+    for (const cls of compound.classes) keys.push(`.${cls}`);
+    return true;
+  }
+  if (compound.tag && compound.tag !== '*') {
+    keys.push(compound.tag);
+    return true;
+  }
+  let keyed = false;
+  for (const attr of compound.attrs) {
+    keys.push(`@${attr.name}`);
+    keyed = true;
+  }
+  for (const p of compound.pseudos) {
+    if (p.name === 'root') {
+      // In HTML documents :root only matches the html element.
+      keys.push('html');
+      keyed = true;
+    } else if (p.name === 'is' || p.name === 'where' || p.name === 'matches' || p.name === 'any') {
+      if (p.selectors) {
+        for (const sub of p.selectors) {
+          const last = sub.compounds[sub.compounds.length - 1];
+          if (!last) return false;
+          if (!indexKeysForCompound(last, keys, depth + 1)) return false;
+          keyed = true;
+        }
+      }
+    } else if (p.name === 'not' || p.name === 'has') {
+      // These match by absence or by descendants, so the element itself may not carry any key.
+      return false;
+    }
+  }
+  return keyed;
+}
+
+function buildRuleIndex(rules: CompiledRule[]): RuleIndex {
+  const index: RuleIndex = { byId: new Map(), byClass: new Map(), byTag: new Map(), byAttr: new Map(), universal: [] };
+  const add = (map: Map<string, CompiledRule[]>, key: string, rule: CompiledRule) => {
+    const list = map.get(key);
+    if (!list) map.set(key, [rule]);
+    else if (list[list.length - 1] !== rule) list.push(rule);
+  };
+  for (const rule of rules) {
+    for (const sel of rule.selectors) {
+      const last = sel.compounds[sel.compounds.length - 1];
+      if (!last) continue;
+      const keys: string[] = [];
+      const keyed = indexKeysForCompound(last, keys);
+      if (!keyed || !keys.length) {
+        if (index.universal[index.universal.length - 1] !== rule) index.universal.push(rule);
+        continue;
+      }
+      const seen = new Set<string>();
+      for (const k of keys) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const kind = k[0];
+        if (kind === '#') add(index.byId, k.slice(1), rule);
+        else if (kind === '.') add(index.byClass, k.slice(1), rule);
+        else if (kind === '@') add(index.byAttr, k.slice(1), rule);
+        else add(index.byTag, k, rule);
+      }
+    }
+  }
+  return index;
+}
+
+function candidatesFor(index: RuleIndex, el: QElement): CompiledRule[] {
+  const out: CompiledRule[] = [...index.universal];
+  const seen = new Set<CompiledRule>(out);
+  const push = (list: CompiledRule[] | undefined) => {
+    if (!list) return;
+    for (const r of list) {
+      if (!seen.has(r)) {
+        seen.add(r);
+        out.push(r);
+      }
+    }
+  };
+  if (el.id) push(index.byId.get(el.id));
+  const classes = el.classList;
+  if (classes.length) for (const c of classes) push(index.byClass.get(c));
+  push(index.byTag.get(el.tagName));
+  for (const name of Object.keys(el.attributes)) push(index.byAttr.get(name));
+  return out;
+}
+
+const EMPTY_CUSTOM: Record<string, string> = Object.create(null);
+const INLINE_SPEC: readonly number[] = [1, 0, 0, 0];
+const INITIAL_PROPS = Object.keys(INITIAL_VALUES).filter((p) => p !== 'color');
 
 function originWeight(origin: 0 | 1, important: boolean): number {
   if (origin === 0) return important ? 3 : 0;
@@ -185,28 +296,94 @@ function substituteVars(value: string, custom: Record<string, string>, depth = 0
   return out;
 }
 
-function flattenRules(rules: CSSRule[], env: MediaEnv, out: CompiledRule[], origin: 0 | 1): void {
+function flattenRules(rules: CSSRule[], env: MediaEnv, out: CompiledRule[], origin: 0 | 1, baseOrder: number): void {
   for (const r of rules) {
-    if (r.type === 'style') out.push({ origin, selectors: r.selectors, declarations: r.declarations, order: r.order });
-    else if (r.type === 'media' && mediaMatches(r.query, env)) flattenRules(r.rules, env, out, origin);
+    if (r.type === 'style') out.push({ origin, selectors: r.selectors, declarations: r.declarations, order: baseOrder + r.order });
+    else if (r.type === 'media' && mediaMatches(r.query, env)) flattenRules(r.rules, env, out, origin, baseOrder);
   }
+}
+
+interface ParsedSheet {
+  rules: CSSRule[];
+  nextOrder: number;
+}
+
+/** Parsed stylesheets are cached by text so repeated renders do not re-parse real-site CSS. */
+const parseCache = new Map<string, ParsedSheet>();
+function parseCached(css: string): ParsedSheet {
+  let parsed = parseCache.get(css);
+  if (!parsed) {
+    parsed = parseCSS(css, 0);
+    if (parseCache.size > 80) parseCache.clear();
+    parseCache.set(css, parsed);
+  }
+  return parsed;
+}
+
+function resolveCssUrl(raw: string, base: string): string {
+  const href = raw.trim();
+  if (!href) return href;
+  // Avoid depending on the DOM URL global at runtime; take it from globalThis when present.
+  const U = (globalThis as unknown as { URL?: new (input: string, base?: string) => { href: string } }).URL;
+  if (!U) return href;
+  try {
+    return new U(href, base || undefined).href;
+  } catch {
+    return href;
+  }
+}
+
+/** Replace leading @import rules with the imported stylesheet text (resolved relative to the sheet URL). */
+function expandCssImports(css: string, sheetUrl: string, sheets: Record<string, string>, seen: Set<string>, depth: number): string {
+  if (depth > 6 || !css.includes('@import')) return css;
+  let out = '';
+  let i = 0;
+  const re = /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)|(?:"([^"]*)"|'([^']*)'))[^;]*;?/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(css))) {
+    out += css.slice(i, m.index);
+    i = m.index + m[0].length;
+    const raw = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? '').trim();
+    if (!raw || /^(data|javascript):/i.test(raw)) continue;
+    const abs = resolveCssUrl(raw, sheetUrl);
+    const imported = sheets[abs] ?? sheets[raw];
+    if (imported === undefined || seen.has(abs)) continue;
+    seen.add(abs);
+    out += expandCssImports(imported, abs, sheets, seen, depth + 1) + '\n';
+  }
+  out += css.slice(i);
+  return out;
 }
 
 function collectAuthorCss(doc: QDocument, opts: StyleOptions): string[] {
   const sheets: string[] = [];
+  const map = opts.stylesheets ?? {};
+  const base = opts.baseUrl ?? '';
+  const seenSheets = new Set<string>();
   const seenLinks = new Set<string>();
   walkElements(doc, (el) => {
     if (el.tagName === 'style') {
-      sheets.push(el.textContent);
+      sheets.push(expandCssImports(el.textContent, base, map, seenSheets, 0));
     } else if (el.tagName === 'link') {
       const rel = (el.getAttribute('rel') ?? '').toLowerCase().split(/\s+/);
       if (!rel.includes('stylesheet')) return;
+      if (el.hasAttribute('disabled')) return;
+      const media = (el.getAttribute('media') ?? '').trim();
+      if (media) {
+        if (!mediaMatches(media, { width: opts.viewportWidth ?? 1280, height: opts.viewportHeight ?? 800, prefersColorScheme: opts.prefersColorScheme ?? 'light' })) return;
+      }
+      // Honor common theme hint attributes so alternate theme sheets are not applied in the wrong theme.
+      const themeHint = (el.getAttribute('data-color-theme') ?? '').toLowerCase();
+      if (themeHint === 'dark' && (opts.prefersColorScheme ?? 'light') !== 'dark') return;
+      if (themeHint === 'light' && (opts.prefersColorScheme ?? 'light') === 'dark') return;
       const href = el.getAttribute('href');
       if (!href) return;
-      const css = opts.stylesheets?.[href] ?? opts.stylesheets?.[href.trim()];
-      if (css !== undefined && !seenLinks.has(href)) {
-        seenLinks.add(href);
-        sheets.push(css);
+      const abs = resolveCssUrl(href, base);
+      const css = map[abs] ?? map[href] ?? map[href.trim()];
+      if (css !== undefined && !seenLinks.has(abs)) {
+        seenLinks.add(abs);
+        seenSheets.add(abs);
+        sheets.push(expandCssImports(css, abs, map, seenSheets, 0));
       }
     }
   });
@@ -223,51 +400,92 @@ export function computeStyleTree(doc: QDocument, options: StyleOptions = {}): Ma
   const vh = options.viewportHeight ?? 800;
   const env: MediaEnv = { width: vw, height: vh, prefersColorScheme: options.prefersColorScheme ?? 'light' };
   const uaRules: CompiledRule[] = [];
-  const uaParsed = parseCSS(options.uaStylesheet ?? UA_STYLESHEET);
-  flattenRules(uaParsed.rules, env, uaRules, 0);
+  const uaParsed = parseCached(options.uaStylesheet ?? UA_STYLESHEET);
+  flattenRules(uaParsed.rules, env, uaRules, 0, 0);
+  const uaIndex = buildRuleIndex(uaRules);
 
   const authorRules: CompiledRule[] = [];
   let order = uaParsed.nextOrder + 1;
   for (const sheet of collectAuthorCss(doc, options)) {
-    const parsed = parseCSS(sheet, order);
-    order = parsed.nextOrder + 1;
-    flattenRules(parsed.rules, env, authorRules, 1);
+    const parsed = parseCached(sheet);
+    flattenRules(parsed.rules, env, authorRules, 1, order);
+    order += parsed.nextOrder + 1;
   }
+  const authorIndex = buildRuleIndex(authorRules);
+  const scheme = options.prefersColorScheme ?? 'light';
 
   const result = new Map<QElement, Style>();
   let rootFontSize = ROOT_FONT_SIZE;
 
   const computeElement = (el: QElement, parentStyle: Style | null, isRoot: boolean): Style => {
-    // 1. Cascade declared values.
-    const winners = new Map<string, { value: string; priority: Priority }>();
-    const declare = (decl: CSSDeclaration, origin: 0 | 1, spec: readonly number[], ruleOrder: number, declIndex: number) => {
-      if (!decl.property.startsWith('--') && !KNOWN_PROPERTIES.has(decl.property)) return;
-      const weight = originWeight(origin, decl.important);
-      const priority: Priority = [weight, spec[0] ?? 0, spec[1] ?? 0, spec[2] ?? 0, spec[3] ?? 0, ruleOrder, declIndex];
-      const existing = winners.get(decl.property);
-      if (!existing || comparePriority(priority, existing.priority) >= 0) {
-        winners.set(decl.property, { value: decl.value, priority });
-      }
-    };
-    for (const rule of uaRules) {
-      const spec = matchSpecificity(el, rule.selectors);
-      if (!spec) continue;
-      rule.declarations.forEach((d, i) => declare(d, 0, spec, rule.order, i));
+    // 1. Cascade declared values. Store priority fields inline to avoid an array per declaration.
+    interface Win {
+      value: string;
+      w: number;
+      a: number;
+      b: number;
+      c: number;
+      d: number;
+      o: number;
+      i: number;
     }
-    for (const rule of authorRules) {
+    const winners = new Map<string, Win>();
+    const declare = (decl: CSSDeclaration, origin: 0 | 1, spec: readonly number[], ruleOrder: number, declIndex: number) => {
+      const prop = decl.property;
+      if (prop.charCodeAt(0) !== 45 && !KNOWN_PROPERTIES.has(prop) && prop !== 'word-wrap') return;
+      const w = originWeight(origin, decl.important);
+      const a = spec[0] ?? 0;
+      const b = spec[1] ?? 0;
+      const c = spec[2] ?? 0;
+      const d = spec[3] ?? 0;
+      const existing = winners.get(prop);
+      if (existing) {
+        if (
+          w < existing.w ||
+          (w === existing.w &&
+            (a < existing.a ||
+              (a === existing.a &&
+                (b < existing.b ||
+                  (b === existing.b &&
+                    (c < existing.c ||
+                      (c === existing.c &&
+                        (d < existing.d ||
+                          (d === existing.d && (ruleOrder < existing.o || (ruleOrder === existing.o && declIndex < existing.i)))))))))))
+        ) {
+          return;
+        }
+      }
+      winners.set(prop, { value: decl.value, w, a, b, c, d, o: ruleOrder, i: declIndex });
+    };
+    for (const rule of candidatesFor(uaIndex, el)) {
       const spec = matchSpecificity(el, rule.selectors);
       if (!spec) continue;
-      rule.declarations.forEach((d, i) => declare(d, 1, spec, rule.order, i));
+      const decls = rule.declarations;
+      for (let i = 0; i < decls.length; i++) declare(decls[i], 0, spec, rule.order, i);
+    }
+    for (const rule of candidatesFor(authorIndex, el)) {
+      const spec = matchSpecificity(el, rule.selectors);
+      if (!spec) continue;
+      const decls = rule.declarations;
+      for (let i = 0; i < decls.length; i++) declare(decls[i], 1, spec, rule.order, i);
     }
     const inline = el.getAttribute('style');
     if (inline) {
-      parseDeclarationList(inline).forEach((d, i) => declare(d, 1, [1, 0, 0, 0], Number.MAX_SAFE_INTEGER - 1, i));
+      const decls = parseDeclarationList(inline);
+      for (let i = 0; i < decls.length; i++) declare(decls[i], 1, INLINE_SPEC, Number.MAX_SAFE_INTEGER - 1, i);
     }
 
-    // 2. Custom properties (inherited).
-    const custom: Record<string, string> = { ...(parentStyle?.custom ?? {}) };
+    // 2. Custom properties (inherited). Use prototype inheritance instead of copying the whole map.
+    let custom: Record<string, string> = parentStyle?.custom ?? EMPTY_CUSTOM;
+    let customOwn = false;
     for (const [prop, win] of winners) {
-      if (prop.startsWith('--')) custom[prop] = win.value;
+      if (prop.startsWith('--')) {
+        if (!customOwn) {
+          custom = Object.create(custom) as Record<string, string>;
+          customOwn = true;
+        }
+        custom[prop] = win.value;
+      }
     }
 
     const parentFontSize = parentStyle ? parseFloat(parentStyle.get('font-size')) || ROOT_FONT_SIZE : ROOT_FONT_SIZE;
@@ -303,10 +521,11 @@ export function computeStyleTree(doc: QDocument, options: StyleOptions = {}): Ma
     const ctx: LengthContext = { fontSize, rootFontSize: isRoot ? fontSize : rootFontSize, viewportWidth: vw, viewportHeight: vh, percentBase: null };
 
     // Resolve `color` first: border colours and text decorations use currentColor.
-    const propOrder = ['color', ...Object.keys(INITIAL_VALUES).filter((p) => p !== 'color')];
+    const propOrder = ['color', ...INITIAL_PROPS];
     for (const prop of propOrder) {
       if (prop === 'font-size' || prop === 'z-index-auto' || prop === 'margin' || prop === 'padding' || prop === 'overflow') continue;
       let raw = declared(prop);
+      if (raw === undefined && prop === 'overflow-wrap') raw = declared('word-wrap');
       const inherited = INHERITED_PROPERTIES.has(prop);
       if (raw === undefined) {
         if (inherited && parentStyle) values[prop] = parentStyle.get(prop);
@@ -357,7 +576,7 @@ export function computeStyleTree(doc: QDocument, options: StyleOptions = {}): Ma
       }
       if (COLOR_PROPERTIES.has(prop)) {
         const current = parseColor(values['color'] ?? '#000000') ?? BLACK;
-        const parsed = parseColor(raw, prop === 'color' && inherited && parentStyle ? parentStyle.getColor('color') : current);
+        const parsed = parseColor(raw, prop === 'color' && inherited && parentStyle ? parentStyle.getColor('color') : current, scheme);
         if (parsed) values[prop] = colorToCss(parsed);
         else values[prop] = inherited && parentStyle ? parentStyle.get('color') : INITIAL_VALUES[prop] ?? '';
         continue;
@@ -377,7 +596,8 @@ export function computeStyleTree(doc: QDocument, options: StyleOptions = {}): Ma
         }
         const px = evaluateLength(lower, ctx);
         if (px !== null) values[prop] = `${Math.round(px * 1000) / 1000}px`;
-        else if (/^[+-]?(\d+\.?\d*|\.\d+)%$/.test(lower) && prop !== 'flex-basis') values[prop] = lower;
+        else if (/^[+-]?(\d+\.?\d*|\.\d+)%$/.test(lower)) values[prop] = lower;
+        else if (/%(?![^(]*\))|%/.test(lower) && /(calc|min|max|clamp)\(/.test(lower)) values[prop] = lower;
         else if (prop === 'flex-basis' && /^[+-]?(\d+\.?\d*|\.\d+)%$/.test(lower)) values[prop] = lower;
         else values[prop] = prop === 'width' || prop === 'height' ? 'auto' : INITIAL_VALUES[prop] ?? '';
         continue;

@@ -234,9 +234,17 @@ class SelectorParser {
           const close = this.next();
           if (!close || close.type !== ')') throw new SelectorParseError('Unclosed pseudo function');
           arg = this.tokens.slice(start, this.i - 1).map((x) => (x.type === 'hash' ? '#' + x.value : x.type === 'function' ? x.value + '(' : x.type === 'string' ? `"${x.value}"` : x.value)).join('').trim();
-          if (name === 'not' || name === 'is' || name === 'where' || name === 'matches' || name === 'any') {
-            const sub = new SelectorParser(arg + (arg.endsWith(')') ? '' : '')).parseList();
-            argSelectors = sub;
+          if (name === 'not' || name === 'is' || name === 'where' || name === 'matches' || name === 'any' || name === 'has') {
+            let parseArg = arg;
+            if (name === 'has') {
+              // Relative selector: drop the leading combinator for matching; the relation is kept in `arg`.
+              const trimmed = arg.trim();
+              if (/^[>+~]/.test(trimmed)) parseArg = trimmed.slice(1).trim();
+            }
+            if (parseArg) {
+              const sub = new SelectorParser(parseArg).parseList();
+              argSelectors = sub;
+            }
           }
         }
         if (doubleColon || LEGACY_PSEUDO_ELEMENTS.has(name)) {
@@ -282,7 +290,7 @@ function computeSpecificity(compounds: CompoundSelector[]): [number, number, num
     if (comp.tag && comp.tag !== '*') c++;
     for (const p of comp.pseudos) {
       if (p.name === 'where') continue;
-      if ((p.name === 'not' || p.name === 'is' || p.name === 'matches' || p.name === 'any') && p.selectors) {
+      if ((p.name === 'not' || p.name === 'is' || p.name === 'matches' || p.name === 'any' || p.name === 'has') && p.selectors) {
         let best: [number, number, number] = [0, 0, 0];
         for (const s of p.selectors) if (compareSpecificity(s.specificity, best) > 0) best = s.specificity;
         a += best[0];
@@ -348,8 +356,24 @@ function matchesAttr(el: QElement, sel: AttrSelector): boolean {
   }
 }
 
-function siblings(el: QElement): QElement[] {
-  return el.parentNode ? el.parentNode.children : [el];
+function prevCount(el: QElement): number {
+  let n = 0;
+  let s = el.previousElementSibling;
+  while (s) {
+    n++;
+    s = s.previousElementSibling;
+  }
+  return n;
+}
+
+function nextCount(el: QElement): number {
+  let n = 0;
+  let s = el.nextElementSibling;
+  while (s) {
+    n++;
+    s = s.nextElementSibling;
+  }
+  return n;
 }
 
 function matchesPseudo(el: QElement, p: PseudoSelector): boolean {
@@ -382,25 +406,34 @@ function matchesPseudo(el: QElement, p: PseudoSelector): boolean {
       return !sib || sib.tagName !== el.tagName;
     }
     case 'only-of-type': {
-      const sibs = siblings(el).filter((s) => s.tagName === el.tagName);
-      return sibs.length === 1;
+      const prev = el.previousElementSibling;
+      if (prev && prev.tagName === el.tagName) return false;
+      const next = el.nextElementSibling;
+      return !(next && next.tagName === el.tagName);
     }
     case 'nth-child':
-      return !!p.nth && nthMatches(p.nth, el.previousElementSibling ? siblings(el).indexOf(el) + 1 : 1);
-    case 'nth-last-child': {
-      if (!p.nth) return false;
-      const sibs = siblings(el);
-      return nthMatches(p.nth, sibs.length - sibs.indexOf(el));
-    }
+      return !!p.nth && nthMatches(p.nth, prevCount(el) + 1);
+    case 'nth-last-child':
+      return !!p.nth && nthMatches(p.nth, nextCount(el) + 1);
     case 'nth-of-type': {
       if (!p.nth) return false;
-      const sibs = siblings(el).filter((s) => s.tagName === el.tagName);
-      return nthMatches(p.nth, sibs.indexOf(el) + 1);
+      let pos = 1;
+      let s = el.previousElementSibling;
+      while (s) {
+        if (s.tagName === el.tagName) pos++;
+        s = s.previousElementSibling;
+      }
+      return nthMatches(p.nth, pos);
     }
     case 'nth-last-of-type': {
       if (!p.nth) return false;
-      const sibs = siblings(el).filter((s) => s.tagName === el.tagName);
-      return nthMatches(p.nth, sibs.length - sibs.indexOf(el));
+      let pos = 1;
+      let s = el.nextElementSibling;
+      while (s) {
+        if (s.tagName === el.tagName) pos++;
+        s = s.nextElementSibling;
+      }
+      return nthMatches(p.nth, pos);
     }
     case 'not':
       return !!p.selectors && !p.selectors.some((s) => matchComplex(el, s, s.compounds.length - 1));
@@ -409,6 +442,30 @@ function matchesPseudo(el: QElement, p: PseudoSelector): boolean {
     case 'any':
     case 'where':
       return !!p.selectors && p.selectors.some((s) => matchComplex(el, s, s.compounds.length - 1));
+    case 'has': {
+      if (!p.selectors) return false;
+      const tests = p.selectors;
+      const matchesOne = (node: QElement): boolean => tests.some((s) => matchComplex(node, s, s.compounds.length - 1));
+      const rel = (p.arg ?? '').trim().charAt(0);
+      if (rel === '>') return el.children.some(matchesOne);
+      if (rel === '+') {
+        const next = el.nextElementSibling;
+        return !!next && matchesOne(next);
+      }
+      if (rel === '~') {
+        let sib = el.nextElementSibling;
+        while (sib) {
+          if (matchesOne(sib)) return true;
+          sib = sib.nextElementSibling;
+        }
+        return false;
+      }
+      let found = false;
+      walkElements(el, (desc) => {
+        if (!found && matchesOne(desc)) found = true;
+      });
+      return found;
+    }
     case 'checked':
       return el.hasAttribute('checked') || el.hasAttribute('selected');
     case 'disabled':

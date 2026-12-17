@@ -17,6 +17,7 @@ import {
   lineMetrics,
 } from './types';
 import { buildBoxTree, whiteSpaceMode } from './build';
+import { evaluateLength } from '../css/values';
 
 interface Ctx {
   measure: (text: string, font: string) => number;
@@ -29,6 +30,14 @@ interface Ctx {
   absStack: PendingAbs[][];
   fixedPending: PendingAbs[];
   rootBox: Box | null;
+  floats: FloatBox[];
+}
+
+interface FloatBox {
+  side: 'left' | 'right';
+  x: number;
+  width: number;
+  bottom: number;
 }
 
 interface PendingAbs {
@@ -63,6 +72,16 @@ function len(style: Style, prop: string, basis: number | null): number | null {
     if (basis == null) return null;
     const v = parseFloat(raw);
     return Number.isFinite(v) ? (v / 100) * basis : null;
+  }
+  if (/[a-z]\(/i.test(raw)) {
+    // calc()/min()/max()/clamp() kept unresolved at cascade time because it contains %.
+    return evaluateLength(raw, {
+      fontSize: fontSizePx(style),
+      rootFontSize: 16,
+      viewportWidth: 0,
+      viewportHeight: 0,
+      percentBase: basis,
+    });
   }
   const v = parseFloat(raw);
   return Number.isFinite(v) ? v : null;
@@ -376,6 +395,7 @@ function layoutBlockBox(box: Box, cb: CB, ctx: Ctx, opts: BlockOpts = {}): void 
   const display = s.get('display');
   let autoContentH = 0;
   if (display === 'flex' || display === 'inline-flex') autoContentH = layoutFlex(box, ctx, contentH, cb);
+  else if (display === 'grid' || display === 'inline-grid') autoContentH = layoutGrid(box, ctx, contentH, cb);
   else if (display === 'table' || display === 'inline-table') autoContentH = layoutTable(box, ctx);
   else autoContentH = layoutBlockFlow(box, ctx, contentH, opts.listMarker);
   const ownPending: PendingAbs[] = positionedHere ? ctx.absStack.pop()! : [];
@@ -408,6 +428,50 @@ function relativeOffset(box: Box, cbWidth: number, cbHeight: number | null): { d
   return { dx: l ?? (r != null ? -r : 0), dy: t ?? (b != null ? -b : 0) };
 }
 
+function floatInsetsAt(ctx: Ctx, x: number, width: number, y: number): { left: number; right: number } {
+  let left = 0;
+  let right = 0;
+  ctx.floats = ctx.floats.filter((f) => f.bottom > y + 0.01);
+  for (const f of ctx.floats) {
+    if (f.side === 'left') {
+      if (f.x < x + width) left = Math.max(left, f.x + f.width - x);
+    } else if (f.x + f.width > x) {
+      right = Math.max(right, x + width - f.x);
+    }
+  }
+  return { left: Math.max(0, left), right: Math.max(0, right) };
+}
+
+/** Lay out a floated box and place it at the current line, recording its exclusion area. */
+function placeFloat(child: Box, contentX: number, contentW: number, cursorY: number, cbHeight: number | null, ctx: Ctx): void {
+  const side: 'left' | 'right' = child.style.get('float') === 'right' ? 'right' : 'left';
+  computeEdges(child, contentW);
+  if (child.type === 'atomic' || child.replaced) {
+    layoutAtomic(child, ctx, Math.max(0, contentW - child.margin.left - child.margin.right));
+  } else {
+    layoutBlockBox(child, { x: contentX, y: cursorY, width: contentW, height: cbHeight }, ctx, { shrinkToFit: true });
+  }
+  let borderX: number;
+  if (side === 'left') {
+    borderX = contentX + child.margin.left;
+    for (const f of ctx.floats) {
+      if (f.bottom > cursorY + 0.01 && f.side === 'left') borderX = Math.max(borderX, f.x + f.width + child.margin.left);
+    }
+  } else {
+    borderX = contentX + contentW - child.margin.right - child.width;
+    for (const f of ctx.floats) {
+      if (f.bottom > cursorY + 0.01 && f.side === 'right') borderX = Math.min(borderX, f.x - child.margin.right - child.width);
+    }
+  }
+  shiftBox(child, borderX - child.x, cursorY + child.margin.top - child.y);
+  ctx.floats.push({
+    side,
+    x: child.x - child.margin.left,
+    width: child.width + child.margin.left + child.margin.right,
+    bottom: child.y + child.height + child.margin.bottom,
+  });
+}
+
 function layoutBlockFlow(box: Box, ctx: Ctx, cbHeight: number | null, initialMarker?: { index: number; type: string }): number {
   const contentX = box.cx;
   const contentY = box.cy;
@@ -421,7 +485,9 @@ function layoutBlockFlow(box: Box, ctx: Ctx, cbHeight: number | null, initialMar
 
   const flushInline = (): void => {
     if (!inlineRun.length) return;
-    const flow = layoutInlineRun(box, inlineRun, contentX, cursorY, contentW, ctx, listMarker);
+    const insets = floatInsetsAt(ctx, contentX, contentW, cursorY);
+    const avail = Math.max(1, contentW - insets.left - insets.right);
+    const flow = layoutInlineRun(box, inlineRun, contentX + insets.left, cursorY, avail, ctx, listMarker);
     if (flow.height > 0 || flow.lines > 0) cursorY = flow.bottom;
     prevMarginBottom = 0;
     hasPrev = false;
@@ -435,6 +501,8 @@ function layoutBlockFlow(box: Box, ctx: Ctx, cbHeight: number | null, initialMar
       // Non-block element boxes are inline by construction; treat defensively as block.
       child.type = 'block';
     }
+    const floatSide = child.style.get('float');
+    const isFloat = (floatSide === 'left' || floatSide === 'right') && position === 'static';
     if (!isBlockLevel(child)) {
       if (position === 'absolute') {
         ctx.absStack[ctx.absStack.length - 1]?.push({ box: child, staticX: contentX, staticY: cursorY });
@@ -442,6 +510,11 @@ function layoutBlockFlow(box: Box, ctx: Ctx, cbHeight: number | null, initialMar
       }
       if (position === 'fixed') {
         ctx.fixedPending.push({ box: child, staticX: contentX, staticY: cursorY });
+        continue;
+      }
+      if (isFloat) {
+        flushInline();
+        placeFloat(child, contentX, contentW, cursorY, cbHeight, ctx);
         continue;
       }
       inlineRun.push(child);
@@ -457,6 +530,23 @@ function layoutBlockFlow(box: Box, ctx: Ctx, cbHeight: number | null, initialMar
       flushInline();
       ctx.fixedPending.push({ box: child, staticX: contentX, staticY: cursorY });
       continue;
+    }
+    if (isFloat) {
+      flushInline();
+      placeFloat(child, contentX, contentW, cursorY, cbHeight, ctx);
+      continue;
+    }
+    // clear: move below active floats on the requested side.
+    const clear = child.style.get('clear') || 'none';
+    if (clear !== 'none' && ctx.floats.length) {
+      let clearY = cursorY;
+      for (const f of ctx.floats) {
+        if (f.bottom > clearY && (clear === 'both' || clear === f.side)) clearY = f.bottom;
+      }
+      if (clearY > cursorY) {
+        flushInline();
+        cursorY = Math.max(cursorY, clearY);
+      }
     }
     flushInline();
     computeEdges(child, contentW);
@@ -952,12 +1042,21 @@ function layoutAtomic(box: Box, ctx: Ctx, cbWidth: number): void {
   const cx = chromeX(box);
   const cy = chromeY(box);
   const nat = imageNaturalSize(box, ctx);
-  const specW = len(s, 'width', cbWidth);
-  const specH = len(s, 'height', null);
+  const attrW = parseFloat(box.element?.getAttribute('width') ?? '');
+  const attrH = parseFloat(box.element?.getAttribute('height') ?? '');
+  const cssW = len(s, 'width', cbWidth);
+  const cssH = len(s, 'height', null);
+  const hasAttrW = Number.isFinite(attrW) && attrW > 0;
+  const hasAttrH = Number.isFinite(attrH) && attrH > 0;
+  const wHint = cssW ?? (hasAttrW ? attrW : null);
+  const hHint = cssH ?? (hasAttrH ? attrH : null);
+  const ratio = nat.width > 0 && nat.height > 0 ? nat.height / nat.width : null;
   let borderW: number;
-  if (specW != null) borderW = isBorderBox(s) ? specW : specW + cx;
+  if (cssW != null) borderW = isBorderBox(s) ? cssW : cssW + cx;
+  else if (wHint != null) borderW = wHint + cx;
+  else if (hHint != null && ratio != null) borderW = hHint / ratio + cx;
   else borderW = nat.width + cx;
-  // Bounds
+  // Bounds (HTML width attributes are content widths, not max-width constrained until here).
   {
     const minRaw = len(s, 'min-width', cbWidth);
     const maxRaw = len(s, 'max-width', cbWidth);
@@ -967,9 +1066,9 @@ function layoutAtomic(box: Box, ctx: Ctx, cbWidth: number): void {
   borderW = Math.max(borderW, cx);
   const contentW = Math.max(0, borderW - cx);
   let contentH: number;
-  if (specH != null) contentH = Math.max(0, isBorderBox(s) ? specH - cy : specH);
-  else if (nat.width > 0 && nat.height > 0) contentH = (contentW * nat.height) / nat.width;
-  else contentH = nat.height;
+  if (hHint != null) contentH = Math.max(0, isBorderBox(s) && cssH != null ? hHint - cy : hHint);
+  else if (ratio != null) contentH = contentW * ratio;
+  else contentH = nat.height > 0 ? nat.height : contentW * 0.5;
   // min/max height
   const minH = len(s, 'min-height', null);
   const maxH = len(s, 'max-height', null);
@@ -1270,6 +1369,141 @@ function finalMainBase(item: Box, base: number): number {
 }
 
 // ---------------------------------------------------------------------------
+// Grid (basic column tracks)
+// ---------------------------------------------------------------------------
+
+function splitGridTracks(raw: string): string[] {
+  const s = (raw || '').trim();
+  if (!s || s === 'none') return [];
+  const tokens: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of s) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (/\s/.test(ch) && depth === 0) {
+      if (cur) tokens.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur) tokens.push(cur);
+  const out: string[] = [];
+  for (const tok of tokens) {
+    const rep = /^repeat\(\s*(\d+)\s*,\s*(.+)\)$/i.exec(tok);
+    if (rep) {
+      const n = Math.min(24, parseInt(rep[1], 10) || 1);
+      for (let k = 0; k < n; k++) out.push(rep[2].trim());
+    } else out.push(tok);
+  }
+  return out.slice(0, 12);
+}
+
+function layoutGrid(box: Box, ctx: Ctx, definiteContentH: number | null, cb: CB): number {
+  const s = box.style;
+  const contentX = box.cx;
+  const contentY = box.cy;
+  const contentW = box.cw;
+  const colGap = Math.max(0, len(s, 'column-gap', contentW) ?? 0);
+  const rowGap = Math.max(0, len(s, 'row-gap', contentW) ?? 0);
+  const tracks = splitGridTracks(s.get('grid-template-columns') || 'none');
+  if (!tracks.length) tracks.push('1fr');
+  const cols = tracks.length;
+  const widths = new Array<number>(cols).fill(0);
+  const frs = new Array<number>(cols).fill(0);
+  let fixed = 0;
+  let frTotal = 0;
+  let autoCount = 0;
+  for (let c = 0; c < cols; c++) {
+    const t = tracks[c].toLowerCase();
+    const fr = /^([\d.]+)fr$/.exec(t);
+    const minmaxFr = /^minmax\((.*),\s*([\d.]+)fr\s*\)$/.exec(t);
+    if (fr || minmaxFr) {
+      const weight = fr ? parseFloat(fr[1]) || 1 : parseFloat(minmaxFr![2]) || 1;
+      frs[c] = weight;
+      frTotal += weight;
+    } else if (t === 'auto' || t === 'min-content' || t === 'max-content' || t.startsWith('minmax(')) {
+      widths[c] = -1;
+      autoCount++;
+    } else {
+      let w = 0;
+      const pct = /^([\d.]+)%$/.exec(t);
+      if (pct) w = (parseFloat(pct[1]) / 100) * contentW;
+      else {
+        const px = evaluateLength(t, { fontSize: fontSizePx(s), rootFontSize: 16, viewportWidth: 0, viewportHeight: 0, percentBase: contentW });
+        w = px ?? 0;
+      }
+      widths[c] = Math.max(0, w);
+      fixed += widths[c];
+    }
+  }
+  const totalGaps = colGap * Math.max(0, cols - 1);
+  const remaining = Math.max(0, contentW - fixed - totalGaps);
+  const totalUnits = frTotal + autoCount;
+  for (let c = 0; c < cols; c++) {
+    if (frs[c] > 0) widths[c] = totalUnits > 0 ? (frs[c] / totalUnits) * remaining : 0;
+    else if (widths[c] < 0) widths[c] = totalUnits > 0 ? remaining / totalUnits : 0;
+  }
+  const colX: number[] = [];
+  let acc = contentX;
+  for (let c = 0; c < cols; c++) {
+    colX[c] = acc;
+    acc += widths[c] + colGap;
+  }
+  const items = box.children.filter((c) => {
+    if (c.position === 'absolute') {
+      ctx.absStack[ctx.absStack.length - 1]?.push({ box: c, staticX: contentX, staticY: contentY });
+      return false;
+    }
+    if (c.position === 'fixed') {
+      ctx.fixedPending.push({ box: c, staticX: contentX, staticY: contentY });
+      return false;
+    }
+    return true;
+  });
+  let y = contentY;
+  let col = 0;
+  let i = 0;
+  let anyRow = false;
+  while (i < items.length) {
+    const rowItems: { item: Box; col: number; span: number }[] = [];
+    while (i < items.length && col < cols) {
+      const item = items[i];
+      const gc = (item.style.get('grid-column') || 'auto').trim().toLowerCase();
+      let start = col;
+      let span = 1;
+      const spanM = /span\s+(\d+)/.exec(gc);
+      if (spanM) span = Math.max(1, parseInt(spanM[1], 10) || 1);
+      else if (gc !== 'auto' && /^\d/.test(gc)) {
+        const parts = gc.split('/').map((p) => parseInt(p.trim(), 10));
+        if (Number.isFinite(parts[0]) && parts[0] >= 1) start = parts[0] - 1;
+        if (parts.length > 1 && Number.isFinite(parts[1])) span = Math.max(1, parts[1] - (parts[0] || 1));
+      }
+      if (start < 0 || start >= cols) start = col;
+      span = Math.max(1, Math.min(span, cols - start));
+      if (start < col) break;
+      rowItems.push({ item, col: start, span });
+      col = start + span;
+      i++;
+    }
+    if (!rowItems.length) break;
+    anyRow = true;
+    let rowH = 0;
+    for (const { item, col: c, span } of rowItems) {
+      let w = 0;
+      for (let k = c; k < c + span && k < cols; k++) w += widths[k] + (k > c ? colGap : 0);
+      computeEdges(item, contentW);
+      layoutBlockBox(item, { x: colX[c], y, width: contentW, height: null }, ctx, { forcedWidth: w });
+      rowH = Math.max(rowH, item.margin.top + item.height + item.margin.bottom);
+    }
+    y += rowH + rowGap;
+    col = 0;
+  }
+  void definiteContentH;
+  void cb;
+  return anyRow ? Math.max(0, y - contentY - rowGap) : 0;
+}
+
+// ---------------------------------------------------------------------------
 // Tables
 // ---------------------------------------------------------------------------
 
@@ -1503,6 +1737,7 @@ function layoutTree(doc: QDocument, styles: Map<QElement, Style>, opts: LayoutOp
     absStack: [],
     fixedPending: [],
     rootBox: null,
+    floats: [],
   };
   const root = buildBoxTree(doc, styles);
   const empty: LayoutResult = {

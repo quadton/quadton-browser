@@ -4,12 +4,17 @@ import { ELEMENT_NODE, QDocument, QElement, TEXT_NODE } from '../dom';
 import { Style } from '../css/cascade';
 import { Box, makeEdge } from './types';
 
-const SKIP_TAGS = new Set(['head', 'title', 'meta', 'link', 'style', 'script', 'noscript', 'template', 'base']);
+// Scripts never run, so <noscript> fallbacks are the closest thing to page content.
+const SKIP_TAGS = new Set(['head', 'title', 'meta', 'link', 'style', 'script', 'template', 'base']);
 
 export function replacedInfoFor(el: QElement): Box['replaced'] | null {
   switch (el.tagName) {
     case 'img':
-      return { kind: 'image', src: el.getAttribute('src') ?? '', alt: el.getAttribute('alt') ?? '' };
+      return {
+        kind: 'image',
+        src: el.getAttribute('src') ?? el.getAttribute('data-src') ?? el.getAttribute('data-original') ?? '',
+        alt: el.getAttribute('alt') ?? '',
+      };
     case 'input': {
       const type = (el.getAttribute('type') ?? 'text').toLowerCase();
       return {

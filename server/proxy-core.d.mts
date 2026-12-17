@@ -6,6 +6,8 @@ export interface ProxyLimits {
   maxHtmlBytes: number;
   maxRedirects: number;
   maxUrlLength: number;
+  rateWindowMs: number;
+  rateMax: number;
 }
 
 export type ProxyErrorCode =
@@ -22,7 +24,8 @@ export type ProxyErrorCode =
   | 'upstream_error'
   | 'method_not_allowed'
   | 'origin_not_allowed'
-  | 'missing_url';
+  | 'missing_url'
+  | 'rate_limited';
 
 export type ValidateResult =
   | { ok: true; url: { href: string; protocol: string; hostname: string; port: string }; href: string }
@@ -36,6 +39,7 @@ export interface ProxyRequest {
   method?: string;
   url?: string;
   headers: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string };
 }
 export interface ProxyResponse {
   writeHead(status: number, headers: Record<string, string>): unknown;

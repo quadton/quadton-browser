@@ -141,10 +141,15 @@ function parseChannel(raw: string): number {
 }
 
 /** Parse a CSS color. Returns null when the value is not a colour. */
-export function parseColor(input: string, currentColor?: RGBA): RGBA | null {
+export function parseColor(input: string, currentColor?: RGBA, scheme: 'light' | 'dark' = 'light'): RGBA | null {
   const s = input.trim().toLowerCase();
   if (!s) return null;
   if (s === 'currentcolor') return currentColor ?? BLACK;
+  if (s.startsWith('light-dark(') && s.endsWith(')')) {
+    const args = splitTopLevel(s.slice(11, -1), ',');
+    if (args.length < 2) return parseColor(args[0] ?? '', currentColor, scheme);
+    return parseColor(scheme === 'dark' ? args[1] : args[0], currentColor, scheme);
+  }
   if (s === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
   if (s.startsWith('#')) return parseHex(s);
   const named = NAMED_COLORS[s];
