@@ -28,10 +28,33 @@ frontend shell, UI and extensions stay TypeScript. Production stays on v1 until 
 | 2 | Pixels + WASM | Done (`d778c66`) | `quadton-text`, `quadton-layout`, `quadton-paint`, `quadton-render`, `quadton-wasm`; prebuilt WASM artifact committed at `packages/app/public/wasm/quadton_engine.wasm` (rebuild with `npm run build:wasm`); Web Worker demo at `/wasm-demo.html` rendering offline samples and live pages fetched through `/api/proxy`; CSP `'wasm-unsafe-eval'`; Rust tests, WASM smoke check, CI. |
 | 3 | Desktop shell + engine cutover | Done (`75e2d703`) | Tauri 2 desktop shell (`src-tauri`, package `quadton-desktop`) with the TypeScript frontend as UI only (`packages/app/desktop.html`, `packages/app/src/desktop/*`); shared native render pipeline crate `quadton-engine`; SQLite store crate `quadton-store`; Tauri-independent `quadton-desktop-core`; desktop loads use Rust `quadton-net` + `quadton-privacy` validation only; tabs, omnibox, find, private mode, history, bookmarks, settings and brand themes; `quadton-wasm` now wraps `quadton-engine`. |
 | 4 | QuickJS page scripts | Done (`467ae5e`) | Embed QuickJS via `rquickjs` for page JavaScript, built natively and to WASM so desktop and the web demo run the same script engine. See below. |
-| 5 | Extensions | Current | TypeScript extension manifest/API/loader and a sample extension (toolbar command + injected CSS) that runs in a Web Worker sandbox in the web app and desktop shell. Extension code has no direct network, storage or OS access; fetch goes through the shared privacy layer. |
-| 6 | v3 cutover + release prep | Planned | Cut production (`main` / Vercel) over to the Rust engine after the v3 script support work is finished and verified. Build desktop installers (Windows, macOS, Linux) in CI, write release notes, prepare the GitHub release on `quadton/quadton-browser` with installers, notes and the web demo link. Do **not** publish until Bunny says yes. |
+| 5 | Extensions | Done (`d40775f`) | TypeScript extension manifest/API/loader and a sample extension (toolbar command + injected CSS) that runs in a Web Worker sandbox in the web app and desktop shell. Extension code has no direct network, storage or OS access; fetch goes through the shared privacy layer. |
+| 6 | v3 cutover + release prep | Current | Merge the Rust rewrite into `main` so Vercel production serves the Rust engine and Rust proxy; build Tauri installers for Windows, macOS and Linux in GitHub Actions; attach them to a draft prerelease tagged `v3.0.0-alpha.1` with notes and the web demo link. Do **not** publish until Bunny says yes. |
 
-## Milestone 5 scope (current)
+## Milestone 6 scope (current)
+
+- **Cutover**: merge `rewrite/rust-engine` into `main` with a merge commit. The frozen v1 engine
+  `0deae2c2c5f89ecf8f0fd7b2fe4703a5ca15b4cb` stays on the `v1` branch and the `v1.0.0-alpha.1` tag; it is not
+  moved or rewritten. `main` now builds the Rust engine, WASM demo, Tauri desktop shell and Rust proxy
+  function on Vercel. The production deployment must serve the new WASM engine at `/wasm-demo.html` and the
+  Rust proxy at `/api/proxy`. If Vercel fails for the Rust engine or Rust proxy, stop and report before any
+  fallback such as Render (which needs Bunny's approval first).
+- **Installers**: `.github/workflows/release.yml` builds Tauri bundles on GitHub Actions for Linux
+  (`ubuntu-latest`), Windows (`windows-latest`) and macOS (`macos-latest`), collects them with
+  `scripts/collect-release-assets.mjs`, and attaches them to a draft GitHub release. The release is created
+  as a draft prerelease; publishing requires Bunny's approval.
+- **Release notes**: `.github/release-notes.md` covers the Rust engine, QuickJS page scripts, Tauri desktop
+  app, extensions and the web demo link, plus known limits (unsigned installers, no Cloudflare bypass, desktop
+  not yet run in a real window, extension limits and session-only desktop extension storage).
+- **Draft release**: tag `v3.0.0-alpha.1`, draft and prerelease, with the Windows, macOS and Linux installers
+  attached. The release is left unpublished.
+- **Checks**: `main` CI (Node, Rust and desktop jobs), production Vercel deployment status, production site
+  checks (app load, WASM worker render, QuickJS scripts, `/api/proxy`), draft release asset inspection, and
+  confirmation that `v1` / `v1.0.0-alpha.1` are unchanged.
+- **Not in this milestone**: publishing the release, code-signing certificates/notarisation, Render fallback,
+  and running the desktop window on a physical display in this container.
+
+## Milestone 5 scope (done, `d40775f`)
 
 - **TypeScript extension API and loader** (`packages/app/src/extensions/`): strict manifest validation
   (`manifest.ts`), author API types (`api.ts`), protocol and permission types (`types.ts`), privacy/CSS/storage

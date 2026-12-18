@@ -17,14 +17,15 @@ This roadmap is honest about what v1 alpha is and keeps future work in small, te
 4. **Milestone 4 — QuickJS page scripts (done, `467ae5e`).** QuickJS through `rquickjs`, built natively and
    to WASM so desktop and the web demo share it. DOM bindings, events, timers, `fetch` only through the
    privacy layer, DOM changes trigger relayout/repaint, sandbox limits, and a timeout/kill watchdog.
-5. **Milestone 5 — Extensions (current).** TypeScript extension API and loader, Web Worker sandbox with
+5. **Milestone 5 — Extensions (done, `d40775f`).** TypeScript extension API and loader, Web Worker sandbox with
    explicit permissions, sample "Reading Tint" extension (toolbar command + injected CSS) working in the web
    app, desktop Rust wiring for extension CSS and privacy-checked fetch. Extensions stay TypeScript and have
    no direct network or OS access; if moved onto QuickJS later, TypeScript compiles to JS first.
-6. **Milestone 6 — v3 cutover + release prep.** Cut production over to Rust after v3 script support is
-   finished, build desktop installers (Windows, macOS, Linux), write release notes, and prepare the GitHub
-   release with installers, notes and the web demo link. Do **not** publish the release until Bunny
-   explicitly approves it.
+6. **Milestone 6 — v3 cutover + release prep (current).** Merge the rewrite into `main` so Vercel
+   production serves the Rust engine and Rust proxy. Build Tauri installers for Windows, macOS and Linux in
+   GitHub Actions, attach them to a draft prerelease tagged `v3.0.0-alpha.1`, and include release notes and
+   the web demo link. The frozen v1 engine stays on branch `v1` and tag `v1.0.0-alpha.1`. Do **not** publish
+   the release until Bunny explicitly approves it.
 
 ## v1.0 alpha (frozen on `main` / `v1`)
 
