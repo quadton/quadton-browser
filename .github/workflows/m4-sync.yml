@@ -1,0 +1,41 @@
+name: M4 sync
+
+on:
+  push:
+    branches: [rewrite/rust-engine]
+    paths:
+      - '.github/workflows/m4-sync.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          ref: rewrite/rust-engine
+          fetch-depth: 0
+
+      - name: Download and verify archive
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --retry-delay 2 -o /tmp/m4-sync.tar.xz "https://tmpfiles.org/dl/1797591051.895834b146a5d4d1/woA6BtAWhzk8/m4-sync.tar.xz"
+          echo "b0fbabfaa07da94c5a6d116cc43f27ec60d034178fb8efa904abfe45f1eddeef  /tmp/m4-sync.tar.xz" | sha256sum -c -
+
+      - name: Extract, commit and push
+        run: |
+          set -euo pipefail
+          tar -xJf /tmp/m4-sync.tar.xz -C .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+            exit 0
+          fi
+          git commit -m "M4: QuickJS page scripts via rquickjs (native + WASM), DOM/events/timers, proxy-only fetch, watchdog"
+          git push origin HEAD:rewrite/rust-engine
