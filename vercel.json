@@ -5,7 +5,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "packages/app/dist",
   "functions": {
-    "api/proxy.js": {
+    "api/proxy.rs": {
       "maxDuration": 15
     }
   },

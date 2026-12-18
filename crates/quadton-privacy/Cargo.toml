@@ -1,0 +1,15 @@
+[package]
+name = "quadton-privacy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure privacy rules: blocklist, URL policy, address checks and proxy headers."
+
+[dependencies]
+quadton-contracts = { path = "../quadton-contracts" }
+regex = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+serde_json = { workspace = true }

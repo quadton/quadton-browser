@@ -7,7 +7,7 @@ packages/engine   @quadton/engine   pure rendering engine (no DOM, no browser gl
 packages/app      @quadton/app      browser shell (plain TypeScript + CSS, bundled by Vite)
 server/           proxy-core.mjs    shared fetch proxy logic (Node http/https + dns)
                   proxy-server.mjs  local server: static dist + /api/proxy + /api/health
-api/proxy.js      Vercel serverless wrapper around proxy-core.mjs
+api/proxy.rs      Vercel Rust serverless proxy (milestone 1; v1 used api/proxy.js around proxy-core.mjs)
 ```
 
 ## Engine (`packages/engine`)

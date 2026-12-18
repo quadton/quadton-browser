@@ -10,6 +10,8 @@ Quadton Browser is a privacy-first web browser with its own rendering engine, wr
 - Version: 1.0.0-alpha.1
 - Owner: Genesis (Bunny), Quadton
 
+> **Rust engine rewrite (milestone 1).** Branch `rewrite/rust-engine` adds the Rust workspace (`crates/quadton-*`), the Rust fetch proxy (`api/proxy.rs`), generated TypeScript contracts (`packages/contracts/src/`) and captured v1 parity fixtures (`fixtures/v1/`). TypeScript stays the language for the existing shell and UI. Production and the frozen v1 suite stay on `main` / `v1`. See [docs/PARITY.md](docs/PARITY.md).
+
 > **Alpha status.** This is a working v1 alpha, not a replacement for a mainstream browser. Read [What works and what does not](#what-works-and-what-does-not) before you try it on real sites.
 
 ## What works and what does not
@@ -35,7 +37,7 @@ Quadton Browser is a privacy-first web browser with its own rendering engine, wr
   - `quadton://settings`, `history`, `bookmarks`, `downloads`, `privacy`, `sitedata`, `gallery`, `about`, `shortcuts`
   - Error pages: blocked private address, blocked host, bad scheme, blocked port, DNS failure, timeout, too large, too many redirects, unsupported type, proxy unavailable, rate limited, script-required page notice, upstream error
   - Demo gallery: article with reader mode (`demo/article`), shop grid with flexbox (`demo/shop`), forms and tables (`demo/forms`), CSS showcase (`demo/css`), long page (`demo/long`), image page (`demo/images`), error sample (`demo/error`).
-- **Fetch proxy** (`server/proxy-core.mjs`, shared by the local Node server and the Vercel function `api/proxy.js`): GET only, http/https only, ports 80/443 only, no credentials in URLs, private/loopback/link-local/CGNAT/multicast/reserved IPv4 and IPv6 blocked after DNS lookup with the connection pinned to the validated address, redirects re-validated (max 5), 10 s timeout, 4 MB download cap and 2 MB text cap, a best-effort per-IP rate limit (300 requests per minute, `429 rate_limited` with `Retry-After`), strict content-type allowlist, upstream response headers replaced by a safe allowlist, `Set-Cookie` and `Referer` never passed, `DNT: 1` and `Sec-GPC: 1` always sent.
+- **Fetch proxy**: in milestone 1 the Vercel function `api/proxy.rs` uses the Rust `quadton-net` and `quadton-privacy` crates. The frozen v1 `server/proxy-core.mjs` stays on `main` / `v1` for the legacy Node server. Both are GET only, http/https only, ports 80/443 only, with no credentials in URLs; private/loopback/link-local/CGNAT/multicast/reserved IPv4 and IPv6 are blocked after DNS lookup and the connection is pinned to validated addresses; redirects are re-validated (max 5); 10 s timeout; 16 MB download cap and 12 MB text cap; a best-effort per-IP rate limit (300 requests per minute, `429 rate_limited` with `Retry-After`); strict content-type allowlist; upstream response headers replaced by a safe allowlist; `Set-Cookie` and `Referer` never passed; `DNT: 1` and `Sec-GPC: 1` always sent.
 
 ### Not in v1 alpha (honest limits)
 
@@ -79,12 +81,23 @@ npm run check      # lint + typecheck + test + build
 npm run icons      # regenerate the brand SVG/PNG assets
 ```
 
+Rust workspace checks (milestone 1):
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace                 # includes captured v1 fixtures and writes packages/contracts/src/
+cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy --target wasm32-unknown-unknown
+cargo build --bin proxy                # Vercel Rust function binary
+node_modules/.bin/vite-node scripts/capture-v1-fixtures.mjs   # recapture v1 fixtures
+```
+
 ## Deploy to Vercel (free tier)
 
 The repository is ready for Vercel as one project:
 
 1. In Vercel, choose **Add New → Project** and import `quadton/quadton-browser`.
-2. Keep the defaults from `vercel.json`: install `npm install`, build `npm run build`, output directory `packages/app/dist`. The `api/proxy.js` file becomes the serverless function at `/api/proxy`.
+2. Keep the defaults from `vercel.json`: install `npm install`, build `npm run build`, output directory `packages/app/dist`. The `api/proxy.rs` Rust binary becomes the serverless function at `/api/proxy` (the frozen v1 branch uses `api/proxy.js`).
 3. Deploy. No environment variables are required. Optional: `QUADTON_ALLOWED_ORIGINS` (comma-separated extra origins allowed to call the proxy from a browser).
 4. CLI alternative: `npx vercel --prod` from the repository root.
 
@@ -115,12 +128,15 @@ Honest reading: parse and paint are inside target; **style and layout are over t
 ```
 packages/engine/   @quadton/engine: HTML, CSS, layout, paint, reader (no DOM, no browser code)
 packages/app/      shell: tabs, omnibox, privacy centre, canvas viewer, internal pages, demos
-server/            proxy-core.mjs (shared), proxy-server.mjs (local Node server)
-api/proxy.js       Vercel serverless fetch proxy
+packages/contracts/ generated TypeScript contract types (ts-rs)
+server/            proxy-core.mjs (frozen v1), proxy-server.mjs (local Node server)
+api/proxy.rs       Vercel Rust serverless fetch proxy
+crates/            Rust workspace: contracts, dom, html, css, privacy, net
+fixtures/v1/       captured v1 fixture outputs for Rust parity tests
 brand/             icon, wordmark, banners (SVG + PNG), copied to packages/app/public/brand
-docs/              architecture, privacy, roadmap, benchmarks
-scripts/           lint.mjs, bench.mjs, gen-brand.mjs
-.github/workflows/ CI: lint, typecheck, test, build, benchmark smoke run
+docs/              architecture, privacy, roadmap, benchmarks, parity
+scripts/           lint.mjs, bench.mjs, gen-brand.mjs, gen-rust-data.mjs, capture-v1-fixtures.mjs
+.github/workflows/ CI: v1 Node checks and Rust fmt/clippy/test/wasm checks
 ```
 
 More: [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md) · [Roadmap](docs/ROADMAP.md) · [Benchmarks](docs/BENCHMARKS.md).
@@ -129,9 +145,10 @@ More: [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md) · [Roa
 
 Vitest covers the engine (HTML tokenizer/parser, CSS, cascade, layout, paint, reader, hit testing, streaming session), the fetch proxy core (URL/IP validation, headers, limits, redirects, error mapping, handler) and the blocklist parser/matcher.
 
-- 7 test files, 185 tests passing on 2026-12-17, including real-world coverage: user-agent defaults, links, external stylesheets and `@import`, inline styles, `light-dark()`, `@supports`/`@layer`, mixed inline runs, images, floats, grid basics, flex wrap, positioning, CSS variables, `calc()`, media queries, `:has()`, font shorthand, gradients, opacity, box-shadow, visibility, overflow clips, `noscript`, lazy `data-src`, and the proxy rate limit.
+- 7 test files, 187 tests in the frozen v1 suite, including real-world coverage: user-agent defaults, links, external stylesheets and `@import`, inline styles, `light-dark()`, `@supports`/`@layer`, mixed inline runs, images, floats, grid basics, flex wrap, positioning, CSS variables, `calc()`, media queries, `:has()`, font shorthand, gradients, opacity, box-shadow, visibility, overflow clips, `noscript`, lazy `data-src`, and the proxy rate limit.
+- Milestone 1 ports the HTML, CSS, blocklist and proxy tests to Rust and adds captured v1 fixture parity tests in `fixtures/v1/`; the mapping is in [docs/PARITY.md](docs/PARITY.md).
 - Coverage thresholds: lines 70, functions 75, statements 70 (run `npm test` for the current numbers; new tests raised engine coverage).
-- GitHub Actions workflow `.github/workflows/ci.yml` runs on pushes and pull requests to `main`: `npm ci`, lint, typecheck, test, build, benchmark smoke run.
+- GitHub Actions workflow `.github/workflows/ci.yml` keeps the v1 Node checks (`npm ci`, lint, typecheck, test, build, benchmark) and adds a Rust job (`cargo fmt`, `clippy -D warnings`, `cargo test --workspace`, generated contract diff, wasm32 check, proxy binary build) for `main` and `rewrite/**` branches.
 
 ## Licence
 

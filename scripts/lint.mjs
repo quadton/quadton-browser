@@ -165,7 +165,7 @@ const REQUIRED = [
   'packages/app/public/brand/banner-dark.svg',
   'packages/app/index.html',
   'packages/app/public/manifest.webmanifest',
-  'api/proxy.js',
+  'api/proxy.rs',
   'server/proxy-server.mjs',
   'vercel.json',
   '.github/workflows/ci.yml',

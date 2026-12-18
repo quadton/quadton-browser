@@ -1,0 +1,1008 @@
+{
+  "source": "packages/engine/test/html.test.ts (v1)",
+  "entityCount": 255,
+  "entities": [
+    {
+      "input": "&amp; &lt; &gt; &quot; &apos;",
+      "inAttribute": false,
+      "expected": "& < > \" '"
+    },
+    {
+      "input": "&#65;&#x42;&#X43;",
+      "inAttribute": false,
+      "expected": "ABC"
+    },
+    {
+      "input": "&copy; &nbsp; &mdash; &hellip; &euro;",
+      "inAttribute": false,
+      "expected": "©   — … €"
+    },
+    {
+      "input": "&notanentity; &unknown;",
+      "inAttribute": false,
+      "expected": "&notanentity; &unknown;"
+    },
+    {
+      "input": "a & b",
+      "inAttribute": false,
+      "expected": "a & b"
+    },
+    {
+      "input": "&#0;&#x110000;",
+      "inAttribute": false,
+      "expected": "��"
+    },
+    {
+      "input": "&copy 2024 &amp x",
+      "inAttribute": false,
+      "expected": "© 2024 & x"
+    },
+    {
+      "input": "x=1&copy=2",
+      "inAttribute": true,
+      "expected": "x=1&copy=2"
+    },
+    {
+      "input": "x=1&copy=2",
+      "inAttribute": false,
+      "expected": "x=1©=2"
+    },
+    {
+      "input": "&ampx",
+      "inAttribute": false,
+      "expected": "&x"
+    },
+    {
+      "input": "&#128;&#147;",
+      "inAttribute": false,
+      "expected": "€“"
+    }
+  ],
+  "tokens": [
+    {
+      "html": "<div class=\"a\" id=b data-x='1' disabled>Hello &amp; bye</div>",
+      "tokens": [
+        {
+          "type": "startTag",
+          "name": "div",
+          "attrs": [
+            [
+              "class",
+              "a"
+            ],
+            [
+              "id",
+              "b"
+            ],
+            [
+              "data-x",
+              "1"
+            ],
+            [
+              "disabled",
+              ""
+            ]
+          ],
+          "selfClosing": false
+        },
+        {
+          "type": "text",
+          "data": "Hello & bye"
+        },
+        {
+          "type": "endTag",
+          "name": "div"
+        }
+      ]
+    },
+    {
+      "html": "<img src=\"a.png\" src=\"b.png\" alt=pic />",
+      "tokens": [
+        {
+          "type": "startTag",
+          "name": "img",
+          "attrs": [
+            [
+              "src",
+              "a.png"
+            ],
+            [
+              "alt",
+              "pic"
+            ]
+          ],
+          "selfClosing": true
+        }
+      ]
+    },
+    {
+      "html": "<style>a > b { content: \"<div>\"; }</style><script>if (a < b && c > d) x();</script>",
+      "tokens": [
+        {
+          "type": "startTag",
+          "name": "style",
+          "attrs": [],
+          "selfClosing": false
+        },
+        {
+          "type": "text",
+          "data": "a > b { content: \"<div>\"; }"
+        },
+        {
+          "type": "endTag",
+          "name": "style"
+        },
+        {
+          "type": "startTag",
+          "name": "script",
+          "attrs": [],
+          "selfClosing": false
+        },
+        {
+          "type": "text",
+          "data": "if (a < b && c > d) x();"
+        },
+        {
+          "type": "endTag",
+          "name": "script"
+        }
+      ]
+    },
+    {
+      "html": "<title>A &amp; B <b>not a tag</b></title>",
+      "tokens": [
+        {
+          "type": "startTag",
+          "name": "title",
+          "attrs": [],
+          "selfClosing": false
+        },
+        {
+          "type": "text",
+          "data": "A & B <b>not a tag</b>"
+        },
+        {
+          "type": "endTag",
+          "name": "title"
+        }
+      ]
+    },
+    {
+      "html": "<!DOCTYPE html><!-- hello --><!bogus><?pi x?></>x",
+      "tokens": [
+        {
+          "type": "doctype",
+          "name": "html"
+        },
+        {
+          "type": "comment",
+          "data": " hello "
+        },
+        {
+          "type": "comment",
+          "data": "bogus"
+        },
+        {
+          "type": "comment",
+          "data": "pi x?"
+        },
+        {
+          "type": "text",
+          "data": "x"
+        }
+      ]
+    },
+    {
+      "html": "a<!-- open",
+      "tokens": [
+        {
+          "type": "text",
+          "data": "a"
+        },
+        {
+          "type": "comment",
+          "data": " open"
+        }
+      ]
+    },
+    {
+      "html": "ok<div class=\"x",
+      "tokens": [
+        {
+          "type": "text",
+          "data": "ok"
+        }
+      ]
+    },
+    {
+      "html": "1 < 2 and 3 <4",
+      "tokens": [
+        {
+          "type": "text",
+          "data": "1 < 2 and 3 <4"
+        }
+      ]
+    }
+  ],
+  "documents": [
+    {
+      "html": "<!doctype html><title>Hi</title><p>Hello</p>",
+      "title": "Hi",
+      "tree": [
+        {
+          "type": "doctype",
+          "name": "html"
+        },
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "title",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "Hi"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "p",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "Hello"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"></head><body class=\"home\"><div id=\"x\">1</div></body></html>",
+      "title": "",
+      "tree": [
+        {
+          "type": "doctype",
+          "name": "html"
+        },
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {
+            "lang": "en"
+          },
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "meta",
+                  "attrs": {
+                    "charset": "utf-8"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {
+                "class": "home"
+              },
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "div",
+                  "attrs": {
+                    "id": "x"
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "1"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<p>one<p>two<div>three</div>",
+      "title": "",
+      "tree": [
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": []
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "p",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "one"
+                    }
+                  ]
+                },
+                {
+                  "type": "element",
+                  "tag": "p",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "two"
+                    }
+                  ]
+                },
+                {
+                  "type": "element",
+                  "tag": "div",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "three"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<ul><li>a<li>b<li>c</ul>",
+      "title": "",
+      "tree": [
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": []
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "ul",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "element",
+                      "tag": "li",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "text",
+                          "data": "a"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "element",
+                      "tag": "li",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "text",
+                          "data": "b"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "element",
+                      "tag": "li",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "text",
+                          "data": "c"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<table><tr><td>a<td>b<tr><td>c<td>d</table>",
+      "title": "",
+      "tree": [
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": []
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "table",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "element",
+                      "tag": "tr",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "element",
+                          "tag": "td",
+                          "attrs": {},
+                          "children": [
+                            {
+                              "type": "text",
+                              "data": "a"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "element",
+                          "tag": "td",
+                          "attrs": {},
+                          "children": [
+                            {
+                              "type": "text",
+                              "data": "b"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "element",
+                      "tag": "tr",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "element",
+                          "tag": "td",
+                          "attrs": {},
+                          "children": [
+                            {
+                              "type": "text",
+                              "data": "c"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "element",
+                          "tag": "td",
+                          "attrs": {},
+                          "children": [
+                            {
+                              "type": "text",
+                              "data": "d"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<dl><dt>term<dd>def<dt>t2<dd>d2</dl>",
+      "title": "",
+      "tree": [
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": []
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "dl",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "element",
+                      "tag": "dt",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "text",
+                          "data": "term"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "element",
+                      "tag": "dd",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "text",
+                          "data": "def"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "element",
+                      "tag": "dt",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "text",
+                          "data": "t2"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "element",
+                      "tag": "dd",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "text",
+                          "data": "d2"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<select><option>a<option>b</select>",
+      "title": "",
+      "tree": [
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": []
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "select",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "element",
+                      "tag": "option",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "text",
+                          "data": "a"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "element",
+                      "tag": "option",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "text",
+                          "data": "b"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<div><b><i>x</b></i></div></span><p>ok</p>",
+      "title": "",
+      "tree": [
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": []
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "div",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "element",
+                      "tag": "b",
+                      "attrs": {},
+                      "children": [
+                        {
+                          "type": "element",
+                          "tag": "i",
+                          "attrs": {},
+                          "children": [
+                            {
+                              "type": "text",
+                              "data": "x"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "element",
+                  "tag": "p",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "ok"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<div>a</br>b</p></div>",
+      "title": "",
+      "tree": [
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": []
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "div",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "a"
+                    },
+                    {
+                      "type": "element",
+                      "tag": "br",
+                      "attrs": {},
+                      "children": []
+                    },
+                    {
+                      "type": "text",
+                      "data": "b"
+                    },
+                    {
+                      "type": "element",
+                      "tag": "p",
+                      "attrs": {},
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<head><title>A</title><head><meta name=\"x\"></head><body><form id=\"f\"><form id=\"g\"><input></form></form></body>",
+      "title": "A",
+      "tree": [
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "title",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "A"
+                    }
+                  ]
+                },
+                {
+                  "type": "element",
+                  "tag": "meta",
+                  "attrs": {
+                    "name": "x"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "form",
+                  "attrs": {
+                    "id": "f"
+                  },
+                  "children": [
+                    {
+                      "type": "element",
+                      "tag": "input",
+                      "attrs": {},
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<html><head><style>p{color:red}</style><script>var a = \"<p>\";</script></head><body><p>x</p></body></html>",
+      "title": "",
+      "tree": [
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "style",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "p{color:red}"
+                    }
+                  ]
+                },
+                {
+                  "type": "element",
+                  "tag": "script",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "var a = \"<p>\";"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "p",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "x"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<head><title>T</title></head><p>Body</p>",
+      "title": "T",
+      "tree": [
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "title",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "T"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "p",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "Body"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "html": "<div>x</div>",
+      "title": "",
+      "tree": [
+        {
+          "type": "element",
+          "tag": "html",
+          "attrs": {},
+          "children": [
+            {
+              "type": "element",
+              "tag": "head",
+              "attrs": {},
+              "children": []
+            },
+            {
+              "type": "element",
+              "tag": "body",
+              "attrs": {},
+              "children": [
+                {
+                  "type": "element",
+                  "tag": "div",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "type": "text",
+                      "data": "x"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -487,7 +487,7 @@ export function errorInfo(code: string, url: string, extra?: string): ErrorInfo 
     case 'unsupported_type':
       return { code, title: 'This file type is not supported', message: 'The fetch proxy only passes web pages, stylesheets, images, fonts and common download files. Scripts and plugin content are refused.', url };
     case 'proxy_unavailable':
-      return { code, title: 'The fetch proxy is not available', message: 'The page needs the /api/proxy endpoint. On a local machine, run "npm run proxy". On Vercel, make sure api/proxy.js is deployed.', url, detail: extra };
+      return { code, title: 'The fetch proxy is not available', message: 'The page needs the /api/proxy endpoint. On a local machine, run "npm run proxy". On Vercel, make sure api/proxy.rs is deployed.', url, detail: extra };
     case 'bad_url':
       return { code, title: 'This address is not valid', message: 'The address is malformed. Check it and try again.', url, detail: extra };
     case 'network_error':
