@@ -24,6 +24,7 @@ jobs:
           python3 -c "import hashlib,pathlib; raw=pathlib.Path('/tmp/raw.bin').read_bytes(); start=raw.index(b'\r\n\r\n')+4; data=raw[start:start+112124]; actual=hashlib.sha256(data).hexdigest(); assert actual=='$ARCHIVE_SHA', actual; pathlib.Path('/tmp/rewrite.tar.xz').write_bytes(data)"
           tar -xJf /tmp/rewrite.tar.xz -C .
           git rm -f api/proxy.js || true
+          git checkout HEAD -- .github/workflows/ci.yml
 
       - name: Commit and push
         run: |
