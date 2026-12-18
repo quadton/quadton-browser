@@ -173,7 +173,7 @@ jobs:
           grep -q 'chrome://browser/content/quadton-start.html' browser/components/newtab/AboutNewTabRedirector.sys.mjs
           grep -q 'quadton-start.html' browser/base/jar.mn
           grep -q 'Quadton Browser 4.0.0-alpha.1 (based on Firefox { $version }, { $bits }-bit)' browser/locales/en-US/browser/aboutDialog.ftl
-          grep -q 'MOZ_APP_DISPLAYNAME=Quadton Browser' "$BRAND/configure.sh"
+          grep -q 'MOZ_APP_DISPLAYNAME="Quadton Browser"' "$BRAND/configure.sh"
           grep -q 'pref("browser.newtabpage.enabled",          false);' browser/app/profile/firefox.js
           test -f browser/base/content/quadton-start.html
           test -f "$BRAND/firefox.ico"
