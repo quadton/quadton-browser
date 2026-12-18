@@ -55,7 +55,13 @@ The job:
 
 The job timeout is 350 minutes (free GitHub jobs are hard-capped at 6 hours). If it cannot finish in time, the run log shows the last completed step and real timings; no paid runner is used.
 
-**Time and memory are not yet measured on this branch.** They will be recorded from the first successful or timed-out run.
+### Measured run (2026-12-18, free `ubuntu-24.04` runner)
+
+- Runner: 4 vCPU, 15 GiB RAM, 3 GiB zram + 16 GiB swapfile; disk 89 GB free before cleanup, 124 GB after cleanup, 87 GB after build.
+- Whole job: **85 min 29 s** (16:19:31 to 17:45:00 UTC), inside the 350-minute timeout and the 6-hour free-runner cap.
+- Main steps: cleanup 1:38, source download 0:05, extract 0:38, bootstrap 1:08, configure 1:57, build **76:01**, stage 0:30, package + smoke check 2:43, artifact upload 0:02, draft release 0:08. `/usr/bin/time -v` reported 299% CPU and 3.89 GB maximum RSS for the build.
+- Package: payload 337 MB (53 loose files: prefs and most app content are inside `omni.ja`), portable ZIP 122.2 MiB, NSIS installer 88.7 MiB.
+- Smoke check: **103/103 passed, 0 failed**. SHA-256: installer `a72a8e6b3c17789de8b6b8b98580196ee2d7d47354e195193d8ac1080ceb6026`, portable ZIP `eb45a4f6b6e2e0a05d89aff06bf37c2b1f6927ba4e7f4561853bc4ad6b21d586`.
 
 ## Outputs
 

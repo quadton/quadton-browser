@@ -39,12 +39,15 @@ AMO and websites see Firefox ESR 153.9.0 with the Firefox application ID and `MO
 
 ## Checks already done in CI (headless)
 
+- Built and packaged on a free `ubuntu-24.04` runner (4 vCPU, 15 GiB RAM + 16 GiB swap). Whole job: 85 min 29 s. Firefox build: 76 min 01 s, 3.89 GB peak RSS. Disk: 89 GB free before cleanup, 124 GB after cleanup, 87 GB free after build.
 - Source tarball SHA-512 verified against the pinned ESR 153.9.0esr hash.
 - Two patches applied cleanly; no more than two patches used.
 - Build completed and staged tree packaged.
 - Portable ZIP CRC checked; required files, x64 PE executable, `application.ini`, preferences, `omni.ja` contents, About version string, `AppConstants` (ESR 153.9.0esr), start page, redirector and branding assets verified by `gecko/scripts/verify_package.py`.
 - Installer carries the NSIS signature, Quadton Browser name and 4.0.0-alpha.1 version.
 - `SHA256SUMS` checked in the artifact folder; CI artifacts uploaded.
+- Headless smoke check result: **103/103 checks passed, 0 failed**.
+- SHA-256: installer `a72a8e6b3c17789de8b6b8b98580196ee2d7d47354e195193d8ac1080ceb6026`; portable ZIP `eb45a4f6b6e2e0a05d89aff06bf37c2b1f6927ba4e7f4561853bc4ad6b21d586`.
 - This release is a draft; nothing was published.
 
 ## Still to test on a Windows PC (alpha sign-off)
@@ -61,7 +64,7 @@ AMO and websites see Firefox ESR 153.9.0 with the Firefox application ID and `MO
 
 - Unsigned; SmartScreen warning is expected.
 - No auto-update, crash reporter or maintenance service.
-- No installer default-browser capabilities or file associations.
+- Installer does not register default-browser capabilities or file associations.
 - Profile data shares the Firefox profile tree because the internal app name stays `firefox`.
 - en-US and Windows x64 only in Milestone 1.
 - Firefox's sidebar is retained as-is; no custom Quadton sidebar yet.
