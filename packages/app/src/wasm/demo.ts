@@ -264,7 +264,9 @@ async function loadLivePage(raw: string): Promise<void> {
   setActiveSample('');
   setStatus(`Fetching ${target} through /api/proxy…`, 'info');
   try {
-    const res = await proxyFetch(target, controller.signal);
+    // Same-origin cookies let protected preview deployments authenticate to /api/proxy;
+    // the proxy still forwards no cookies upstream.
+    const res = await proxyFetch(target, controller.signal, { credentials: 'same-origin' });
     if (controller.signal.aborted) return;
     let finalUrl = target;
     const finalHeader = res.headers.get('x-quadton-final-url');
@@ -286,7 +288,7 @@ async function loadLivePage(raw: string): Promise<void> {
     let css = '';
     if (sheets.length > 0) {
       setStatus(`Fetching ${sheets.length} linked stylesheet${sheets.length === 1 ? '' : 's'} through /api/proxy…`, 'info');
-      const parts = await Promise.all(sheets.map((href) => fetchTextResource(href, controller.signal)));
+      const parts = await Promise.all(sheets.map((href) => fetchTextResource(href, controller.signal, { credentials: 'same-origin' })));
       if (controller.signal.aborted) return;
       css = parts.filter((part) => part.trim().length > 0).join('\n');
     }

@@ -64,14 +64,18 @@ async function errorFromResponse(res: Response, url: string): Promise<QuadError>
   return new QuadError('upstream_error', `The proxy returned an error (${res.status}) for ${url}.`, res.status);
 }
 
+export interface ProxyFetchOptions {
+  credentials?: RequestCredentials;
+}
+
 /** Fetch through the proxy. Throws QuadError on any failure. */
-export async function proxyFetch(url: string, signal?: AbortSignal): Promise<Response> {
+export async function proxyFetch(url: string, signal?: AbortSignal, options: ProxyFetchOptions = {}): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(proxyUrlFor(url), {
       method: 'GET',
       signal,
-      credentials: 'omit',
+      credentials: options.credentials ?? 'omit',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
       headers: { accept: '*/*' },
@@ -99,9 +103,9 @@ export async function proxyFetch(url: string, signal?: AbortSignal): Promise<Res
 }
 
 /** Fetch a text resource (CSS) through the proxy. Returns '' on failure. */
-export async function fetchTextResource(url: string, signal?: AbortSignal): Promise<string> {
+export async function fetchTextResource(url: string, signal?: AbortSignal, options: ProxyFetchOptions = {}): Promise<string> {
   try {
-    const res = await proxyFetch(url, signal);
+    const res = await proxyFetch(url, signal, options);
     const type = (res.headers.get('content-type') || '').toLowerCase();
     // Stylesheets are often served with unusual text types; accept any text-ish response.
     if (type && !/text\/|css|javascript|ecmascript|json|xml|octet-stream/.test(type)) return '';
@@ -185,7 +189,7 @@ export async function fetchBinary(url: string, opts: { signal?: AbortSignal; max
     try {
       finalUrl = decodeURIComponent(finalHeader);
     } catch {
-      finalUrl = url;
+      // keep URL
     }
   }
   return { blob: new Blob([buffer], { type: contentType.split(';')[0].trim() }), contentType, finalUrl };
