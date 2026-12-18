@@ -1,6 +1,8 @@
 name: Bootstrap rewrite files
 
 on:
+  push:
+    branches: [rewrite/rust-engine]
   workflow_dispatch:
 
 permissions:
