@@ -110,6 +110,7 @@ export class PageView {
   private scrollbar: HTMLDivElement;
   private thumb: HTMLDivElement;
   private overlayBtns: OverlayBtn[] = [];
+  private scriptBanner: HTMLDivElement;
 
   status: ViewStatus = makeStatus(internalUrl('newtab'));
   timings: RenderTimings | null = null;
@@ -161,6 +162,22 @@ export class PageView {
     wrapper.appendChild(this.canvas);
     wrapper.appendChild(this.overlay);
     wrapper.appendChild(this.scrollbar);
+    this.scriptBanner = document.createElement('div');
+    this.scriptBanner.className = 'script-banner';
+    this.scriptBanner.hidden = true;
+    const bannerText = document.createElement('span');
+    bannerText.textContent = 'This page needs scripts that Quadton Browser does not run yet. Showing static content only.';
+    const bannerClose = document.createElement('button');
+    bannerClose.type = 'button';
+    bannerClose.className = 'script-banner-close';
+    bannerClose.setAttribute('aria-label', 'Dismiss script notice');
+    bannerClose.textContent = '\u00d7';
+    bannerClose.addEventListener('click', () => {
+      this.scriptBanner.hidden = true;
+    });
+    this.scriptBanner.appendChild(bannerText);
+    this.scriptBanner.appendChild(bannerClose);
+    wrapper.appendChild(this.scriptBanner);
 
     this.canvas.addEventListener('click', (e) => this.onCanvasClick(e));
     this.canvas.addEventListener('mousemove', (e) => this.onCanvasMove(e));
@@ -411,11 +428,15 @@ export class PageView {
       this.status.canReader = !!this.readerArticle;
       this.status.kind = 'web';
       this.renderInfo = { type: 'web' };
-      this.renderNow();
-      // Pages that build themselves with scripts send almost no text; say so clearly.
+      const hasScripts = doc.querySelector('script') !== null;
       const bodyEl = doc.querySelector('body');
       const textLen = (bodyEl?.textContent ?? '').trim().length;
-      const hasScripts = doc.querySelector('script') !== null;
+      this.renderNow();
+      // Pages that need scripts: a <noscript> warning, or a script shell with little rendered text.
+      const renderedLen = this.visibleText.trim().length;
+      const noscriptWarning = /<noscript[^>]*>[\s\S]{15,}?<\/noscript>/i.test(rawHtml);
+      this.scriptBanner.hidden = !(noscriptWarning || (hasScripts && renderedLen < 500));
+      // Pages that build themselves with scripts send almost no text; say so clearly.
       if (textLen < 30 && hasScripts) {
         const info = errorInfo('script_required', finalUrl);
         this.status.kind = 'error';
@@ -473,6 +494,7 @@ export class PageView {
   private clearCanvas(): void {
     this.session = null;
     this.layout = null;
+    if (this.scriptBanner) this.scriptBanner.hidden = true;
     this.overlay.innerHTML = '';
     this.overlayBtns = [];
     this.scrollbar.style.display = 'none';

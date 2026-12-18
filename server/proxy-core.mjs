@@ -19,8 +19,8 @@ import net from 'node:net';
 
 export const DEFAULT_LIMITS = {
   timeoutMs: 10_000,
-  maxBytes: 4 * 1024 * 1024,
-  maxHtmlBytes: 2 * 1024 * 1024,
+  maxBytes: 16 * 1024 * 1024,
+  maxHtmlBytes: 12 * 1024 * 1024,
   maxRedirects: 5,
   maxUrlLength: 2048,
   rateWindowMs: 60_000,

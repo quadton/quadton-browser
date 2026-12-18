@@ -14,6 +14,15 @@ export type PaintCommand =
   | { op: 'popOpacity' }
   | { op: 'drawText'; x: number; y: number; text: string; font: string; color: RGBA; underline?: boolean; lineThrough?: boolean }
   | { op: 'drawImage'; src: string; x: number; y: number; w: number; h: number; radii?: Radii; fit?: 'fill' | 'cover' }
+  | {
+      op: 'drawSvg';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      viewBox: [number, number, number, number];
+      shapes: { d: string; fill?: RGBA; stroke?: RGBA; strokeWidth?: number; fillRule?: string }[];
+    }
   | { op: 'clip'; x: number; y: number; w: number; h: number; radii?: Radii }
   | { op: 'restore' }
   | { op: 'pushTransform'; dx: number; dy: number }
@@ -283,6 +292,26 @@ function paintReplaced(commands: PaintCommand[], box: Box, images: Record<string
     const w = box.cw;
     const h = box.ch;
     if (w <= 0 || h <= 0) return;
+    if (r.svg && r.svg.shapes.length) {
+      const current = box.style.getColor('color');
+      const shapes = r.svg.shapes.map((sh) => {
+        const opacity = sh.opacity ?? 1;
+        let fill: RGBA | undefined;
+        if (sh.fill && sh.fill !== 'none') {
+          const c = parseColor(sh.fill, current);
+          if (c) fill = { ...c, a: c.a * opacity };
+        }
+        let stroke: RGBA | undefined;
+        if (sh.stroke && sh.stroke !== 'none') {
+          const c = parseColor(sh.stroke, current);
+          if (c) stroke = { ...c, a: c.a * opacity };
+        }
+        return { d: sh.d, fill, stroke, strokeWidth: sh.strokeWidth, fillRule: sh.fillRule };
+      });
+      commands.push({ op: 'drawSvg', x, y, w, h, viewBox: r.svg.viewBox, shapes });
+      return;
+    }
+    if (r.svg) return;
     if (res) {
       commands.push({ op: 'drawImage', src: r.src ?? '', x, y, w, h, fit: 'fill' });
     } else {
@@ -329,7 +358,7 @@ function paintReplaced(commands: PaintCommand[], box: Box, images: Record<string
     if (type === 'hidden') return;
     const shown = type === 'password' ? '\u2022'.repeat((r.value ?? '').length) : (r.value || '');
     if (shown) drawControlText(commands, box, shown, color, false);
-    else if (r.placeholder) drawControlText(commands, box, r.placeholder, color, true);
+    else if (r.placeholder && !r.hidePlaceholder) drawControlText(commands, box, r.placeholder, color, true);
     return;
   }
   if (r.kind === 'textarea') {

@@ -666,6 +666,48 @@ input {
   pointer-events: none;
 }
 
+.script-banner {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(92%, 560px);
+  padding: 7px 8px 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-1);
+  font: 12px/1.35 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.script-banner[hidden] {
+  display: none;
+}
+
+.script-banner-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.script-banner-close:hover {
+  background: var(--chrome-hover);
+  color: var(--ink);
+}
+
 .hit-btn {
   position: absolute;
   margin: 0;

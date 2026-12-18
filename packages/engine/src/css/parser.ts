@@ -218,6 +218,11 @@ function parseRules(css: string, counter: OrderCounter, depth: number): CSSRule[
       } else if ((name === 'supports' || name === 'layer') && depth < 6) {
         // Treat supported features and cascade layers as transparent groups.
         rules.push({ type: 'media', query: '', rules: parseRules(block, counter, depth + 1) });
+      } else if (name === 'container' && depth < 6) {
+        // Basic container queries: evaluate the size condition against the viewport
+        // (close enough when the container spans the page, e.g. hero sections).
+        const cond = prelude.replace(/^[a-zA-Z0-9_-]+\s+/, '');
+        rules.push({ type: 'media', query: cond, rules: parseRules(block, counter, depth + 1) });
       } else {
         rules.push({ type: 'other', name, prelude });
       }

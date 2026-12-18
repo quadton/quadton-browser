@@ -566,6 +566,10 @@ export const INITIAL_VALUES: Record<string, string> = {
   'overflow-y': 'visible',
   visibility: 'visible',
   opacity: '1',
+  fill: 'black',
+  stroke: 'none',
+  'stroke-width': '1',
+  'fill-rule': 'nonzero',
   'z-index-auto': 'auto',
   // Flex
   'flex-direction': 'row',

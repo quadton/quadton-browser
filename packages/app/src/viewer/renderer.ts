@@ -128,6 +128,37 @@ export function executeCommands(ctx: CanvasRenderingContext2D, commands: PaintCo
       case 'drawImage':
         drawImageCommand(ctx, cmd, images);
         break;
+      case 'drawSvg': {
+        if (cmd.w <= 0 || cmd.h <= 0) break;
+        const vb = cmd.viewBox;
+        const vw = vb[2] > 0 ? vb[2] : 1;
+        const vh = vb[3] > 0 ? vb[3] : 1;
+        ctx.save();
+        ctx.translate(cmd.x, cmd.y);
+        ctx.scale(cmd.w / vw, cmd.h / vh);
+        ctx.translate(-vb[0], -vb[1]);
+        for (const sh of cmd.shapes) {
+          let path: Path2D;
+          try {
+            path = new Path2D(sh.d);
+          } catch {
+            continue;
+          }
+          if (sh.fill) {
+            ctx.fillStyle = rgba(sh.fill);
+            ctx.fill(path, sh.fillRule === 'evenodd' ? 'evenodd' : 'nonzero');
+          }
+          if (sh.stroke && (sh.strokeWidth ?? 1) > 0) {
+            ctx.strokeStyle = rgba(sh.stroke);
+            ctx.lineWidth = sh.strokeWidth ?? 1;
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.stroke(path);
+          }
+        }
+        ctx.restore();
+        break;
+      }
       case 'clip': {
         ctx.save();
         roundRectPath(ctx, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radii);

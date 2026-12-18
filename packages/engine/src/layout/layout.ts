@@ -203,6 +203,10 @@ function imageNaturalSize(box: Box, ctx: Ctx): { width: number; height: number }
   const r = box.replaced;
   if (!r) return { width: 0, height: 0 };
   if (r.kind === 'image') {
+    if (r.svg) {
+      const vb = r.svg.viewBox;
+      return { width: vb[2] > 0 ? vb[2] : 16, height: vb[3] > 0 ? vb[3] : 16 };
+    }
     const src = r.src ?? '';
     const res = ctx.images[src];
     if (res) return { width: res.width, height: res.height };
@@ -232,14 +236,24 @@ function imageNaturalSize(box: Box, ctx: Ctx): { width: number; height: number }
 
 function intrinsicWidths(box: Box, ctx: Ctx): { min: number; max: number } {
   const s = box.style;
-  // Explicit widths make the intrinsic width that value.
-  const specW = len(s, 'width', 0);
+  // Explicit fixed widths make the intrinsic width that value; percentages do not.
+  const specW = len(s, 'width', null);
   if (box.replaced && box.replaced.kind !== 'button') {
     const nat = imageNaturalSize(box, ctx);
     let w = nat.width;
     if (specW != null) w = specW;
     return { min: w, max: w };
   }
+  if (box.type === 'text') {
+    const text = box.text ?? '';
+    const font = fontString(s);
+    const max = ctx.measure(text.replace(/\s+/g, ' ').trim(), font);
+    let min = 0;
+    if (whiteSpaceMode(s) === 'nowrap' || whiteSpaceMode(s) === 'pre') min = max;
+    else for (const word of text.split(/\s+/)) if (word) min = Math.max(min, ctx.measure(word, font));
+    return { min, max };
+  }
+  if (box.type === 'break') return { min: 0, max: 0 };
   const disp0 = s.get('display');
   if (!box.replaced && (disp0 === 'flex' || disp0 === 'inline-flex')) {
     const dir = s.get('flex-direction') || 'row';
@@ -251,7 +265,8 @@ function intrinsicWidths(box: Box, ctx: Ctx): { min: number; max: number } {
       if (c.position === 'absolute' || c.position === 'fixed') continue;
       const inner = intrinsicWidths(c, ctx);
       const edges = edgeSumFor(c, ctx);
-      const cSpec = len(c.style, 'width', 0);
+      // Percentage widths cannot be resolved against an intrinsic basis; ignore them here.
+      const cSpec = len(c.style, 'width', null);
       const extra = edges.h;
       if (dir.startsWith('column')) {
         max = Math.max(max, (cSpec ?? inner.max) + extra);
@@ -269,16 +284,6 @@ function intrinsicWidths(box: Box, ctx: Ctx): { min: number; max: number } {
     if (specW != null) return { min: specW, max: specW };
     return { min, max };
   }
-  if (box.type === 'text') {
-    const text = box.text ?? '';
-    const font = fontString(s);
-    const max = ctx.measure(text.replace(/\s+/g, ' ').trim(), font);
-    let min = 0;
-    if (whiteSpaceMode(s) === 'nowrap' || whiteSpaceMode(s) === 'pre') min = max;
-    else for (const word of text.split(/\s+/)) if (word) min = Math.max(min, ctx.measure(word, font));
-    return { min, max };
-  }
-  if (box.type === 'break') return { min: 0, max: 0 };
   let max = 0;
   let min = 0;
   let inlineMaxSum = 0;
@@ -296,7 +301,7 @@ function intrinsicWidths(box: Box, ctx: Ctx): { min: number; max: number } {
     const extra = edges.h;
     if (isBlockLevel(c) && c.display !== 'inline-block' && c.display !== 'inline-flex' && c.display !== 'inline-table') {
       flushInline();
-      const wSpec = len(c.style, 'width', 0);
+      const wSpec = len(c.style, 'width', null);
       max = Math.max(max, (wSpec != null ? wSpec : inner.max) + extra);
       min = Math.max(min, inner.min + extra);
     } else {
@@ -333,6 +338,31 @@ function layoutBlockBox(box: Box, cb: CB, ctx: Ctx, opts: BlockOpts = {}): void 
   // A box can be laid out more than once (flex/grid measurement and final pass);
   // clear its previous inline lines so text is not duplicated on every pass.
   box.lines.length = 0;
+  if (box.replaced && box.replaced.kind !== 'button') {
+    // Replaced boxes (images, inputs, inline SVG) keep their intrinsic aspect ratio
+    // when they are flex or grid items, not just when they sit in an inline run.
+    computeEdges(box, cb.width);
+    layoutAtomic(box, ctx, cb.width);
+    if (opts.forcedWidth != null && opts.forcedWidth > 0 && Math.abs(opts.forcedWidth - box.width) > 0.01) {
+      const cx = chromeX(box);
+      const cy = chromeY(box);
+      const ratio = box.cw > 0 ? box.ch / box.cw : 0;
+      box.width = opts.forcedWidth;
+      box.cw = Math.max(0, box.width - cx);
+      if (s.get('height') === 'auto' && ratio > 0) {
+        box.ch = box.cw * ratio;
+        box.height = box.ch + cy;
+      }
+      box.cx = box.x + box.border.left + box.padding.left;
+    }
+    box.x = cb.x + box.margin.left;
+    box.y = cb.y + box.margin.top;
+    if (box.position === 'relative') {
+      const off = relativeOffset(box, cb.width, cb.height);
+      shiftBox(box, off.dx, off.dy);
+    }
+    return;
+  }
   computeEdges(box, cb.width);
   const cx = chromeX(box);
   const cy = chromeY(box);
@@ -1142,6 +1172,8 @@ function layoutFlex(box: Box, ctx: Ctx, definiteContentH: number | null, cb: CB)
         ctx.fixedPending.push({ box: c, staticX: contentX, staticY: contentY });
         return false;
       }
+      if (c.type === 'break') return false;
+      if (c.type === 'text' && !(c.text || '').trim()) return false;
       return true;
     })
     .map((c, i) => ({ box: c, index: i, order: parseInt(c.style.get('order') || '0', 10) || 0 }))
@@ -1448,6 +1480,8 @@ function layoutGrid(box: Box, ctx: Ctx, definiteContentH: number | null, cb: CB)
       ctx.fixedPending.push({ box: c, staticX: contentX, staticY: contentY });
       return false;
     }
+    if (c.type === 'break') return false;
+    if (c.type === 'text' && !(c.text || '').trim()) return false;
     return true;
   });
   if (!items.length) return 0;
@@ -1775,38 +1809,67 @@ function layoutTable(table: Box, ctx: Ctx): number {
   const colCount = rows.reduce((max, r) => Math.max(max, r.cells.reduce((n, c) => n + Math.max(1, parseInt(c.element?.getAttribute('colspan') ?? '1', 10) || 1), 0)), 0);
   if (colCount === 0) return spacing * 2;
 
-  // Column widths: honour specified cell widths, share the rest equally.
+  // Column widths: honour specified widths, then auto-size the remaining
+  // columns from cell min/max content widths (CSS auto table layout).
   const colWidths = new Array<number>(colCount).fill(0);
-  let autoNeeded = true;
   const specified = new Array<number>(colCount).fill(0);
+  const colMin = new Array<number>(colCount).fill(0);
+  const colMax = new Array<number>(colCount).fill(0);
   for (const r of rows) {
     let col = 0;
     for (const cell of r.cells) {
       const span = Math.max(1, parseInt(cell.element?.getAttribute('colspan') ?? '1', 10) || 1);
       const cw = len(cell.style, 'width', tableW);
-      if (cw != null && span === 1) {
-        const border = isBorderBox(cell.style) ? cw : cw + edgeSumFor(cell, ctx).h;
-        specified[col] = Math.max(specified[col], border);
+      if (span === 1) {
+        if (cw != null) {
+          const border = isBorderBox(cell.style) ? cw : cw + edgeSumFor(cell, ctx).h;
+          specified[col] = Math.max(specified[col], border);
+        }
+        const intr = intrinsicWidths(cell, ctx);
+        const edges = edgeSumFor(cell, ctx).h;
+        colMin[col] = Math.max(colMin[col], Math.min(intr.min + edges, Math.max(tableW, 0)));
+        colMax[col] = Math.max(colMax[col], Math.min(intr.max + edges, Math.max(tableW, 0)));
       }
       col += span;
     }
   }
+  for (let c = 0; c < colCount; c++) if (colMax[c] < colMin[c]) colMax[c] = colMin[c];
   const totalSpacing = spacing * (colCount + 1);
+  const available = Math.max(0, tableW - totalSpacing);
   const fixedSum = specified.reduce((a, b) => a + b, 0);
-  const specifiedCount = specified.filter((w) => w > 0).length;
-  const autoCount = colCount - specifiedCount;
-  if (autoCount === 0) autoNeeded = false;
-  if (!autoNeeded && fixedSum > 0) {
-    // Scale specified columns to fill if needed.
-    for (let c = 0; c < colCount; c++) colWidths[c] = (specified[c] / fixedSum) * Math.max(0, tableW - totalSpacing);
+  const autoCols: number[] = [];
+  for (let c = 0; c < colCount; c++) if (specified[c] <= 0) autoCols.push(c);
+  if (autoCols.length === 0) {
+    for (let c = 0; c < colCount; c++) colWidths[c] = fixedSum > 0 ? (specified[c] / fixedSum) * available : available / colCount;
   } else {
-    const remaining = Math.max(0, tableW - totalSpacing - fixedSum);
-    for (let c = 0; c < colCount; c++) {
-      colWidths[c] = specified[c] > 0 ? specified[c] : autoCount > 0 ? remaining / autoCount : 0;
+    for (let c = 0; c < colCount; c++) colWidths[c] = specified[c] > 0 ? specified[c] : colMin[c];
+    const autoAvailable = Math.max(0, available - fixedSum);
+    const sumMin = autoCols.reduce((a, c) => a + colMin[c], 0);
+    if (sumMin >= autoAvailable) {
+      // Not enough room for min content widths: shrink auto columns proportionally.
+      for (const c of autoCols) colWidths[c] = sumMin > 0 ? (colMin[c] / sumMin) * autoAvailable : autoAvailable / autoCols.length;
+    } else {
+      let extra = autoAvailable - sumMin;
+      const needs = autoCols.map((c) => Math.max(0, colMax[c] - colMin[c]));
+      const totalNeed = needs.reduce((a, b) => a + b, 0);
+      if (totalNeed > 0) {
+        const give = Math.min(extra, totalNeed);
+        autoCols.forEach((c, i) => {
+          colWidths[c] += totalNeed > 0 ? (give * needs[i]) / totalNeed : 0;
+        });
+        extra -= give;
+      }
+      if (extra > 0 && len(s, 'width', tableW) != null) {
+        for (const c of autoCols) colWidths[c] += extra / autoCols.length;
+      }
+    }
+    // If specified + min still overflows the table, shrink everything proportionally.
+    const sum = colWidths.reduce((a, b) => a + b, 0);
+    if (sum > available + 0.5 && sum > 0) {
+      const k = available / sum;
+      for (let c = 0; c < colCount; c++) colWidths[c] *= k;
     }
   }
-  const scale = colCount > 0 ? Math.max(0, tableW - totalSpacing) / Math.max(1, colWidths.reduce((a, b) => a + b, 0)) : 1;
-  for (let c = 0; c < colCount; c++) colWidths[c] *= scale;
 
   let y = contentY + spacing;
   const rowRects: { y: number; height: number }[] = [];

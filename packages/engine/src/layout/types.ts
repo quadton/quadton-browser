@@ -49,6 +49,20 @@ export interface Line {
   inlineRects: InlineRect[];
 }
 
+export interface SvgShape {
+  d: string;
+  fill?: string;
+  stroke?: string;
+  strokeWidth?: number;
+  fillRule?: string;
+  opacity?: number;
+}
+
+export interface SvgData {
+  viewBox: [number, number, number, number];
+  shapes: SvgShape[];
+}
+
 export interface ReplacedInfo {
   kind: 'image' | 'input' | 'textarea' | 'select' | 'button';
   src?: string;
@@ -58,6 +72,8 @@ export interface ReplacedInfo {
   checked?: boolean;
   placeholder?: string;
   disabled?: boolean;
+  svg?: SvgData;
+  hidePlaceholder?: boolean;
 }
 
 export interface Box {
