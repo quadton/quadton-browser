@@ -351,7 +351,8 @@ function paintReplaced(commands: PaintCommand[], box: Box, images: Record<string
   }
   if (r.kind === 'input') {
     const type = r.controlType ?? 'text';
-    const color = { r: 26, g: 26, b: 30, a: 1 };
+    const cssColor = box.style.getColor('color');
+    const color = cssColor.a > 0 ? cssColor : { r: 26, g: 26, b: 30, a: 1 };
     if (type === 'checkbox' || type === 'radio') {
       const x = box.cx;
       const y = box.cy;
@@ -383,13 +384,15 @@ function paintReplaced(commands: PaintCommand[], box: Box, images: Record<string
     return;
   }
   if (r.kind === 'textarea') {
-    const color = { r: 26, g: 26, b: 30, a: 1 };
+    const cssColor = box.style.getColor('color');
+    const color = cssColor.a > 0 ? cssColor : { r: 26, g: 26, b: 30, a: 1 };
     if (r.value) drawControlText(commands, box, r.value, color, false);
     else if (r.placeholder) drawControlText(commands, box, r.placeholder, color, true);
     return;
   }
   if (r.kind === 'select') {
-    const color = { r: 26, g: 26, b: 30, a: 1 };
+    const cssColor = box.style.getColor('color');
+    const color = cssColor.a > 0 ? cssColor : { r: 26, g: 26, b: 30, a: 1 };
     drawControlText(commands, box, r.value ?? '', color, false);
     // Chevron
     const ax = box.x + box.width - box.border.right - 14;

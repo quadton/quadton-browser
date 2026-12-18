@@ -10,7 +10,7 @@ import {
   parseCSS,
   parseDeclarationList,
 } from './parser';
-import { INHERITED_PROPERTIES, INITIAL_VALUES, KNOWN_PROPERTIES } from './properties';
+import { INHERITED_PROPERTIES, INITIAL_VALUES, KNOWN_PROPERTIES, expandDeclaration } from './properties';
 import { evaluateLength, LengthContext, parseColor, RGBA, colorToCss, BLACK } from './values';
 
 /** Baseline user-agent stylesheet. */
@@ -436,7 +436,8 @@ export function computeStyleTree(doc: QDocument, options: StyleOptions = {}): Ma
     const winners = new Map<string, Win>();
     const declare = (decl: CSSDeclaration, origin: 0 | 1, spec: readonly number[], ruleOrder: number, declIndex: number) => {
       const prop = decl.property;
-      if (prop.charCodeAt(0) !== 45 && !KNOWN_PROPERTIES.has(prop) && prop !== 'word-wrap') return;
+      const rawShorthand = prop === 'border' || prop === 'border-top' || prop === 'border-right' || prop === 'border-bottom' || prop === 'border-left';
+      if (prop.charCodeAt(0) !== 45 && !KNOWN_PROPERTIES.has(prop) && !rawShorthand && prop !== 'word-wrap') return;
       const w = originWeight(origin, decl.important);
       const a = spec[0] ?? 0;
       const b = spec[1] ?? 0;
@@ -510,6 +511,20 @@ export function computeStyleTree(doc: QDocument, options: StyleOptions = {}): Ma
           customOwn = true;
         }
         custom[prop] = win.value;
+      }
+    }
+
+    // Border shorthands left unexpanded at parse time because they use var().
+    // Substitute the variables now and expand them into the longhand properties.
+    for (const [prop, win] of [...winners]) {
+      if (prop !== 'border' && prop !== 'border-top' && prop !== 'border-right' && prop !== 'border-bottom' && prop !== 'border-left') continue;
+      const resolved = substituteVars(win.value, custom).trim();
+      const expanded = expandDeclaration(prop, resolved);
+      if (!expanded.length || (expanded.length === 1 && expanded[0].property === prop)) continue;
+      const origin: 0 | 1 = win.w === 0 || win.w === 3 ? 0 : 1;
+      const important = win.w === 2 || win.w === 3;
+      for (const d of expanded) {
+        declare({ property: d.property, value: d.value, important }, origin, [win.a, win.b, win.c, win.d], win.o, win.i);
       }
     }
 

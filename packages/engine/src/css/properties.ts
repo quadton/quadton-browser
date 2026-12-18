@@ -66,7 +66,10 @@ function parseBorderShorthand(side: string, values: string[]): ExpandedDeclarati
     } else if (lower in BORDER_WIDTH_KEYWORDS) {
       width = BORDER_WIDTH_KEYWORDS[lower];
       widths++;
-    } else if (/^[+-]?[\d.]+(px|em|rem|pt|%|vw|vh)?$/.test(lower) && lower !== '') {
+    } else if (
+      /^(?:(?:calc|min|max|clamp)\(.+\)|[+-]?(?:\d+\.?\d*|\.\d+)(?:px|em|rem|pt|pc|in|cm|mm|q|%|vw|vh|vmin|vmax|ch|ex)?)$/.test(lower) &&
+      lower !== ''
+    ) {
       width = lower;
       widths++;
     } else if (parseColor(v)) {

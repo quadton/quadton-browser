@@ -140,7 +140,7 @@ describe('inline formatting', () => {
     expect(d.lines.length).toBe(1);
     const rect = d.lines[0].inlineRects[0];
     expect(rect.style.get('background-color')).toBe('rgb(255, 0, 0)');
-    expect(rect.width).toBeCloseTo(rect.x === 0 ? 0 : rect.width);
+    expect(rect.x).toBe(0);
     const frag = d.lines[0].fragments.find((f) => f.text === 'red')!;
     expect(frag.style.get('color')).toBe('rgb(0, 255, 0)');
     expect(frag.width).toBeCloseTo(3 * 0.53 * 16, 0); // measured width, not padding

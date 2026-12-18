@@ -642,7 +642,7 @@ function layoutBlockFlow(box: Box, ctx: Ctx, cbHeight: number | null, initialMar
 // ---------------------------------------------------------------------------
 
 interface InlineSource {
-  kind: 'text' | 'atomic' | 'break';
+  kind: 'text' | 'atomic' | 'break' | 'inline-start' | 'inline-end';
   box: Box;
   text?: string;
   chain: Box[];
@@ -657,7 +657,10 @@ function collectInlineSources(children: Box[], chain: Box[], out: InlineSource[]
     } else if (child.type === 'atomic') {
       out.push({ kind: 'atomic', box: child, chain: [...chain] });
     } else if (child.type === 'inline') {
-      collectInlineSources(child.children, [...chain, child], out);
+      const inner = [...chain, child];
+      out.push({ kind: 'inline-start', box: child, chain: inner });
+      collectInlineSources(child.children, inner, out);
+      out.push({ kind: 'inline-end', box: child, chain: inner });
     } else {
       // Block inside inline: treat its inline children as part of the run.
       collectInlineSources(child.children, [...chain], out);
@@ -860,11 +863,26 @@ function layoutInlineRun(
         atLineStart = false;
       }
     }
+    // Trailing whitespace separates this text from the next inline box.
+    if (mode !== 'pre' && /\s$/.test(text) && !atLineStart) pendingSpace += spaceW;
   };
 
   for (const src of sources) {
     if (src.kind === 'break') {
       pushLine(lineHeightPx(src.box.style));
+      continue;
+    }
+    if (src.kind === 'inline-start' || src.kind === 'inline-end') {
+      // Horizontal margin, padding and border on inline boxes take space in the run.
+      computeEdges(src.box, maxWidth);
+      const b = src.box;
+      const advance = src.kind === 'inline-start'
+        ? b.margin.left + b.padding.left + b.border.left
+        : b.padding.right + b.border.right + b.margin.right;
+      if (advance > 0) {
+        cur.penX += advance;
+        cur.lineWidth = Math.max(cur.lineWidth, cur.penX);
+      }
       continue;
     }
     if (src.kind === 'atomic') {
