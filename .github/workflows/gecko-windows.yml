@@ -1,0 +1,339 @@
+name: Gecko Windows alpha (M1)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: "14-digit build ID (YYYYMMDDHHMMSS, UTC)"
+        required: false
+        default: "20261218000000"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gecko-windows-m1-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GECKO_VERSION: "153.9.0esr"
+  QUADTON_VERSION: "4.0.0-alpha.1"
+  SOURCE_URL: "https://archive.mozilla.org/pub/firefox/releases/153.9.0esr/source/firefox-153.9.0esr.source.tar.xz"
+  SOURCE_SHA512: "fbb4216481440e9c3ba390c3ca1522d751dfafade5e7c3befcf61a569fe0c7b7563b65d7cb94d817f88b781bc08d7b891d1ffba6f562beee083897c9c5317a23"
+  GECKO_PARENT: ${{ runner.temp }}/gecko-ci
+  GECKO_SRC: ${{ runner.temp }}/gecko-ci/firefox-153.9.0
+  OBJDIR: ${{ runner.temp }}/gecko-ci/firefox-153.9.0/obj-quadton-win64
+  ARTIFACT_DIR: ${{ github.workspace }}/dist/quadton
+
+jobs:
+  build:
+    name: Windows x64 cross-build (Ubuntu 24.04, free runner)
+    runs-on: ubuntu-24.04
+    # Free GitHub-hosted jobs are hard-capped at 6 hours. Stop a little early
+    # so diagnostics and the real step timings are still visible if it overruns.
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout gecko branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+
+      - name: Generate Quadton PNG/ICO branding assets
+        run: |
+          set -euo pipefail
+          # Node is preinstalled before the cleanup step. The generated PNG/ICO
+          # files are build inputs and are intentionally not committed.
+          node --version
+          node gecko/scripts/gen-branding-assets.mjs gecko/branding/quadton
+          ls -lh gecko/branding/quadton/*.ico gecko/branding/quadton/content/about-logo.png
+
+      - name: Record runner facts
+        run: |
+          set -euo pipefail
+          echo "Job start (UTC): $(date -u +%FT%TZ)"
+          echo "Commit: $GITHUB_SHA"
+          echo "Ref: $GITHUB_REF"
+          uname -a
+          echo "vCPU: $(nproc)"
+          free -h
+          df -h /
+          echo "Disk size:"
+          lsblk -dn -o NAME,SIZE,TYPE | head -10
+
+      - name: Free disk space on the runner
+        run: |
+          set -euo pipefail
+          echo "=== Disk before cleanup ==="
+          df -h /
+          echo "=== Preinstalled toolchains being removed ==="
+          du -sh \
+            /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache /opt/az /usr/local/share/boost /opt/microsoft \
+            /usr/local/share/chromium /usr/local/share/powershell /usr/lib/mono \
+            /usr/lib/jvm /usr/share/swift /usr/local/heroku /opt/google 2>/dev/null || true
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache \
+            /opt/az \
+            /usr/local/share/boost \
+            /opt/microsoft \
+            /usr/local/share/chromium \
+            /usr/local/share/powershell \
+            /usr/lib/mono \
+            /usr/lib/jvm \
+            /usr/share/swift \
+            /usr/local/heroku \
+            /usr/local/share/phantomjs \
+            /opt/google
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          echo "=== Disk after cleanup ==="
+          df -h /
+
+      - name: Add 16 GB swap
+        run: |
+          set -euo pipefail
+          SWAPFILE=/swapfile
+          if [ ! -f "$SWAPFILE" ]; then
+            sudo fallocate -l 16G "$SWAPFILE" || {
+              sudo rm -f "$SWAPFILE"
+              sudo dd if=/dev/zero of="$SWAPFILE" bs=1M count=16384 status=progress
+            }
+            sudo chmod 600 "$SWAPFILE"
+            sudo mkswap "$SWAPFILE"
+            sudo swapon "$SWAPFILE"
+          fi
+          sudo sysctl vm.swappiness=60 || true
+          swapon --show
+          free -h
+
+      - name: Install Linux build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          # NSIS is deliberately not installed yet: during configure, Firefox
+          # would then try to build its Windows helper.exe on Linux. We install
+          # NSIS only after the browser build, for our own installer.
+          sudo apt-get install -y --no-install-recommends \
+            msitools zip unzip p7zip-full python3 python3-venv \
+            curl ca-certificates git patch diffutils build-essential
+          msiextract --version || true
+
+      - name: Download and verify Firefox ESR source
+        run: |
+          set -euo pipefail
+          mkdir -p "$GECKO_PARENT"
+          TARBALL="$RUNNER_TEMP/firefox-${GECKO_VERSION}.source.tar.xz"
+          rm -f "$TARBALL"
+          curl -fL --retry 5 --retry-delay 10 --connect-timeout 30 \
+            -o "$TARBALL" "$SOURCE_URL"
+          echo "${SOURCE_SHA512}  ${TARBALL}" | sha512sum -c -
+          ls -lh "$TARBALL"
+
+      - name: Extract source and pin ESR 153.9.0esr
+        run: |
+          set -euo pipefail
+          tar -xJf "$RUNNER_TEMP/firefox-${GECKO_VERSION}.source.tar.xz" -C "$GECKO_PARENT"
+          rm -f "$RUNNER_TEMP/firefox-${GECKO_VERSION}.source.tar.xz"
+          test -f "$GECKO_SRC/config/milestone.txt"
+          test "$(cat "$GECKO_SRC/browser/config/version.txt")" = "153.9.0"
+          test "$(cat "$GECKO_SRC/browser/config/version_display.txt")" = "153.9.0esr"
+          echo "Pinned source: $(cat "$GECKO_SRC/browser/config/version_display.txt")"
+          df -h /
+
+      - name: Apply Quadton patch set and branding overlay
+        run: |
+          set -euo pipefail
+          cd "$GECKO_SRC"
+          shopt -s nullglob
+          patches=("$GITHUB_WORKSPACE"/gecko/patches/*.patch)
+          echo "Patch count: ${#patches[@]}"
+          test "${#patches[@]}" -lt 10
+          for patch in "${patches[@]}"; do
+            echo "Applying $(basename "$patch")"
+            patch -p1 --batch --forward < "$patch"
+          done
+
+          BRAND="$GECKO_SRC/browser/branding/quadton"
+          rm -rf "$BRAND"
+          cp -a "$GECKO_SRC/browser/branding/official" "$BRAND"
+          # Drop upstream platform-only artwork that the Windows app does not
+          # ship. Keep stubinstaller/ and wiz*.bmp because Firefox's build may
+          # still compile its own helper.exe when NSIS is bootstrapped.
+          rm -rf "$BRAND/msix" "$BRAND/Assets.car" "$BRAND"/*.icns "$BRAND/dsstore"
+          cp -a "$GITHUB_WORKSPACE/gecko/branding/quadton/." "$BRAND/"
+          cp "$GITHUB_WORKSPACE/gecko/start/quadton-start.html" "$GECKO_SRC/browser/base/content/quadton-start.html"
+
+          # Fail fast if any patch anchor or branding string is not in place.
+          grep -q 'chrome://browser/content/quadton-start.html' browser/components/newtab/AboutNewTabRedirector.sys.mjs
+          grep -q 'quadton-start.html' browser/base/jar.mn
+          grep -q 'Quadton Browser 4.0.0-alpha.1 (based on Firefox { $version }, { $bits }-bit)' browser/locales/en-US/browser/aboutDialog.ftl
+          grep -q 'MOZ_APP_DISPLAYNAME=Quadton Browser' "$BRAND/configure.sh"
+          grep -q 'pref("browser.newtabpage.enabled",          false);' browser/app/profile/firefox.js
+          test -f browser/base/content/quadton-start.html
+          test -f "$BRAND/firefox.ico"
+          echo "Patch set and branding overlay applied."
+
+      - name: Bootstrap Firefox build dependencies
+        run: |
+          set -euo pipefail
+          cd "$GECKO_SRC"
+          ./mach --no-interactive bootstrap --application-choice=browser
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup --version
+          rustup target add x86_64-pc-windows-msvc
+          rustup target list --installed | tee /dev/stderr | grep -q 'x86_64-pc-windows-msvc'
+          df -h /
+          free -h
+
+      - name: Configure Windows x64 cross-build
+        run: |
+          set -euo pipefail
+          cd "$GECKO_SRC"
+          export PATH="$HOME/.cargo/bin:/usr/local/cargo/bin:$PATH"
+          export MOZCONFIG="$GITHUB_WORKSPACE/gecko/mozconfig.win64"
+          export MOZ_BUILD_DATE="${{ inputs.build_id }}"
+          echo "MOZ_BUILD_DATE=$MOZ_BUILD_DATE"
+          /usr/bin/time -v ./mach --no-interactive configure
+          echo "=== Disk after configure ==="
+          df -h /
+          free -h
+
+      - name: Build Firefox (Windows x64)
+        run: |
+          set -euo pipefail
+          cd "$GECKO_SRC"
+          export PATH="$HOME/.cargo/bin:/usr/local/cargo/bin:$PATH"
+          export MOZCONFIG="$GITHUB_WORKSPACE/gecko/mozconfig.win64"
+          export MOZ_BUILD_DATE="${{ inputs.build_id }}"
+          /usr/bin/time -v ./mach --no-interactive build -j3
+          echo "=== Build products ==="
+          ls -lh "$OBJDIR/dist/bin/firefox.exe" || true
+          test -f "$OBJDIR/dist/bin/firefox.exe"
+          echo "=== Disk after build ==="
+          df -h /
+          free -h
+
+      - name: Stage package with make-package-internal (skip Windows-only Mozilla installer)
+        run: |
+          set -euo pipefail
+          cd "$GECKO_SRC"
+          export PATH="$HOME/.cargo/bin:/usr/local/cargo/bin:$PATH"
+          export MOZCONFIG="$GITHUB_WORKSPACE/gecko/mozconfig.win64"
+          export MOZ_BUILD_DATE="${{ inputs.build_id }}"
+          # `mach package` stages dist/firefox and zips it, then tries to run
+          # Mozilla's Windows-only NSIS/SFX installer step on Linux. We only
+          # need the staged tree, so try make-package-internal in the
+          # browser/installer objdir first and skip the upstream installer.
+          set +e
+          make -C "$OBJDIR/browser/installer" make-package-internal 2>&1 | tee "$RUNNER_TEMP/stage.log"
+          stage_status=${PIPESTATUS[0]}
+          set -e
+          if [ "$stage_status" -ne 0 ] || [ ! -f "$OBJDIR/dist/firefox/firefox.exe" ] || [ ! -f "$OBJDIR/dist/firefox/browser/omni.ja" ]; then
+            echo "Direct make-package-internal status $stage_status; falling back to mach package (tolerating the Windows-only installer step)"
+            set +e
+            timeout 30m ./mach --no-interactive package
+            pkg_status=$?
+            set -e
+            echo "mach package exit status: $pkg_status"
+          fi
+          test -f "$OBJDIR/dist/firefox/firefox.exe"
+          test -f "$OBJDIR/dist/firefox/platform.ini"
+          test -f "$OBJDIR/dist/firefox/browser/omni.ja"
+          du -sh "$OBJDIR/dist/firefox"
+          df -h /
+
+      - name: Install NSIS for the Quadton installer
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends nsis
+          makensis -VERSION
+
+      - name: Package portable ZIP, NSIS installer, SHA256SUMS and smoke check
+        run: |
+          set -euo pipefail
+          rm -rf "$ARTIFACT_DIR"
+          bash "$GITHUB_WORKSPACE/gecko/scripts/package-alpha.sh" "$OBJDIR/dist/firefox" "$ARTIFACT_DIR"
+          echo "=== Artifacts ==="
+          ls -lh "$ARTIFACT_DIR"
+          echo "=== Verify SHA256SUMS from the artifact folder ==="
+          (cd "$ARTIFACT_DIR" && sha256sum -c SHA256SUMS)
+
+      - name: Upload CI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: quadton-browser-${{ env.QUADTON_VERSION }}-win64
+          path: |
+            dist/quadton/QuadtonBrowser-4.0.0-alpha.1-win64-setup.exe
+            dist/quadton/QuadtonBrowser-4.0.0-alpha.1-win64-portable.zip
+            dist/quadton/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+
+      - name: Create or update draft GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          TAG="v${QUADTON_VERSION}"
+          TITLE="Quadton Browser v4.0.0-alpha.1 (Gecko ESR 153.9.0)"
+          OUT="$ARTIFACT_DIR"
+          SETUP="$OUT/QuadtonBrowser-${QUADTON_VERSION}-win64-setup.exe"
+          ZIP="$OUT/QuadtonBrowser-${QUADTON_VERSION}-win64-portable.zip"
+          SUMS="$OUT/SHA256SUMS"
+
+          if gh release view "$TAG" --json isDraft,url > "$RUNNER_TEMP/release.json" 2>/dev/null; then
+            IS_DRAFT="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["isDraft"]).lower())' "$RUNNER_TEMP/release.json")"
+            if [ "$IS_DRAFT" != "true" ]; then
+              echo "::error::Release $TAG already exists and is published; refusing to modify it."
+              exit 1
+            fi
+            echo "Updating existing draft release $TAG"
+            gh release edit "$TAG" --title "$TITLE" --notes-file gecko/RELEASE-NOTES.md
+            gh release upload "$TAG" "$SETUP" "$ZIP" "$SUMS" --clobber
+          else
+            echo "Creating draft release $TAG"
+            gh release create "$TAG" \
+              --draft \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes-file gecko/RELEASE-NOTES.md \
+              "$SETUP" "$ZIP" "$SUMS"
+          fi
+
+          gh release view "$TAG" --json url,isDraft,isPrerelease,tagName,assets \
+            | tee "$RUNNER_TEMP/release-view.json"
+          python3 - "$RUNNER_TEMP/release-view.json" <<'PY'
+          import json, os, sys
+          data = json.load(open(sys.argv[1]))
+          if data.get("isDraft") is not True:
+              raise SystemExit("release is not a draft")
+          names = sorted(a["name"] for a in data.get("assets", []))
+          print("Draft assets:", names)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+              fh.write("\n## Quadton Browser v4.0.0-alpha.1 (Gecko ESR 153.9.0)\n\n")
+              fh.write(f"- Draft release (not published): {data['url']}\n")
+              fh.write(f"- Workflow run: {os.environ.get('GITHUB_SERVER_URL')}/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ.get('GITHUB_RUN_ID')}\n")
+              fh.write(f"- Assets: {', '.join(names)}\n")
+              fh.write("- Installer is unsigned; SmartScreen will warn until Bunny chooses More info > Run anyway.\n")
+          PY
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          echo "=== Failure diagnostics (UTC $(date -u +%FT%TZ)) ==="
+          df -h / || true
+          free -h || true
+          swapon --show || true
+          if [ -d "$OBJDIR" ]; then du -sh "$OBJDIR" "$OBJDIR"/dist/* 2>/dev/null | sort -h | tail -15 || true; fi
+          if [ -d "$ARTIFACT_DIR" ]; then ls -lh "$ARTIFACT_DIR" || true; fi
