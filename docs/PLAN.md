@@ -26,12 +26,49 @@ frontend shell, UI and extensions stay TypeScript. Production stays on v1 until 
 | --- | --- | --- | --- |
 | 1 | Rust core + proxy | Done (`0de7653`) | `quadton-html`, `quadton-dom`, `quadton-css`, `quadton-privacy`, `quadton-net`, `quadton-contracts`, `api/proxy.rs`, generated TS contracts, captured v1 parity fixtures, CI Rust job. |
 | 2 | Pixels + WASM | Done (`d778c66`) | `quadton-text`, `quadton-layout`, `quadton-paint`, `quadton-render`, `quadton-wasm`; prebuilt WASM artifact committed at `packages/app/public/wasm/quadton_engine.wasm` (rebuild with `npm run build:wasm`); Web Worker demo at `/wasm-demo.html` rendering offline samples and live pages fetched through `/api/proxy`; CSP `'wasm-unsafe-eval'`; Rust tests, WASM smoke check, CI. |
-| 3 | Desktop shell + engine cutover | Current | Tauri 2 desktop shell (`src-tauri`, package `quadton-desktop`) with the TypeScript frontend as UI only (`packages/app/desktop.html`, `packages/app/src/desktop/*`); shared native render pipeline crate `quadton-engine`; SQLite store crate `quadton-store`; Tauri-independent `quadton-desktop-core`; desktop loads use Rust `quadton-net` + `quadton-privacy` validation only; tabs, omnibox, find, private mode, history, bookmarks, settings and brand themes; `quadton-wasm` now wraps `quadton-engine`. |
-| 4 | QuickJS page scripts | Planned | Embed QuickJS via `rquickjs` for page JavaScript, built natively and to WASM so desktop and the web demo run the same script engine. See below. |
+| 3 | Desktop shell + engine cutover | Done (`75e2d703`) | Tauri 2 desktop shell (`src-tauri`, package `quadton-desktop`) with the TypeScript frontend as UI only (`packages/app/desktop.html`, `packages/app/src/desktop/*`); shared native render pipeline crate `quadton-engine`; SQLite store crate `quadton-store`; Tauri-independent `quadton-desktop-core`; desktop loads use Rust `quadton-net` + `quadton-privacy` validation only; tabs, omnibox, find, private mode, history, bookmarks, settings and brand themes; `quadton-wasm` now wraps `quadton-engine`. |
+| 4 | QuickJS page scripts | Current | Embed QuickJS via `rquickjs` for page JavaScript, built natively and to WASM so desktop and the web demo run the same script engine. See below. |
 | 5 | Extensions + polish | Planned | Extensions stay TypeScript; a compile step turns them into QuickJS-compatible scripts/bytecode that run on the same sandboxed QuickJS host as page scripts. Extension APIs (storage, tabs, content scripts) are exposed through Rust with explicit permissions. Shell polish, remaining privacy/UX parity work. |
 | 6 | v3 cutover + release prep | Planned | Cut production (`main` / Vercel) over to the Rust engine after the v3 script support work is finished and verified. Build desktop installers (Windows, macOS, Linux) in CI, write release notes, prepare the GitHub release on `quadton/quadton-browser` with installers, notes and the web demo link. Do **not** publish until Bunny says yes. |
 
-## Milestone 3 scope (current)
+## Milestone 4 scope (current)
+
+- `crates/quadton-scripts`: QuickJS page script host through `rquickjs` 0.15, built natively and to WASM so
+  the desktop app and the web demo share one script engine. JS bootstrap wraps a small host API over the Rust
+  DOM (`quadton-dom`): `document`/`window` basics, `querySelector`/`querySelectorAll`/`getElementById`,
+  `createElement`/`appendChild`/`removeChild`, `textContent`/`innerHTML` basics, attributes, `classList`,
+  `style`, and `addEventListener` for `click`, `submit`, `input`, `DOMContentLoaded` and `load`. Timers
+  (`setTimeout`/`setInterval`) and fetch/XHR callbacks stay in JS; the host stores timer metadata and pending
+  fetch requests. `fetch` and `XMLHttpRequest` validate the resolved URL with `quadton-privacy` (same scheme,
+  port and private-host blocks) before queueing; the desktop core re-validates and sends public requests
+  through `quadton-net`, and the web demo sends them only through `/api/proxy`. Private hosts and blocked
+  schemes never reach the network. Inline scripts run before `DOMContentLoaded`; public external scripts are
+  fetched through the same privacy layer and run before `load`. DOM mutations mark the page dirty and trigger
+  relayout/repaint from the live `Document`; a no-change guard keeps timers or handlers that change nothing
+  from repainting. Sandbox limits cover script count/size, timers, nodes and stack; the watchdog uses a QuickJS
+  interrupt handler plus an operation budget (and wall-clock budget on native) to stop runaway scripts and
+  clear timers/fetches without losing the rendered page. Script errors are collected and shown as a quiet
+  notice; they never stall other scripts or the browser. Fixtures cover DOM mutation, event handlers, timers,
+  fetch blocked to a private host, external script blocking, the watchdog, quiet errors and the no-change
+  guard. The WASM demo login sample is script-driven: typing an email enables the Sign in button, clicking it
+  shows the signed-in text, and a timer updates the hint.
+- `quadton-engine` renders and hit-tests the live `Document`; `quadton-desktop-core` owns one `ScriptSession`
+  per loaded tab and adds `tick_page`, `click_page`, `insert_text_page` and async `pump_page` (timers and
+  public fetches). The Tauri shell exposes `desktop_pump_page`, `desktop_click_page` and `desktop_input_text`;
+  the desktop UI forwards canvas clicks and typing on focused page inputs, pumps timers/fetches, and shows
+  script errors or a stopped watchdog as a quiet notice.
+- `quadton-wasm` adds session C ABI exports (`qt_session_open`, `qt_session_render`, `qt_session_tick`,
+  `qt_session_click`, `qt_session_click_id`, `qt_session_input_id`, `qt_session_input_text`,
+  `qt_session_deliver_fetch`, `qt_session_status_ptr`, `qt_session_status_len`, `qt_session_close`) next to
+  the legacy render ABI. The module imports only the QuickJS wall clock (`env.__rquickjs_host_now_us`).
+  The worker/demo speak the session protocol and only fetch public external scripts through `/api/proxy`.
+- Checks: `cargo test -p quadton-scripts`, `quadton-engine`, `quadton-desktop-core`, `quadton-wasm`; clippy,
+  fmt, wasm32 build with clang, `scripts/check-wasm.mjs` including the QuickJS login session and blocked
+  private fetch, `npm run check`. The Tauri window cannot run in the build container (no display), so desktop
+  UI behavior is compiled and typechecked but not seen on screen here.
+- Not in milestone 4: extension compilation (milestone 5), installers and release publishing (milestone 6).
+
+## Milestone 3 scope (done, `75e2d703`)
 
 - `crates/quadton-engine`: shared native render pipeline (HTML, CSS, layout, paint, RGBA raster) used by both the
   desktop app and the WASM demo. It extracts the document title, link hit boxes (resolved to absolute URLs in the

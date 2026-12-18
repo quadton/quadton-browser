@@ -254,6 +254,16 @@ a {
   text-align: right;
 }
 
+.demo-script-note {
+  margin: -4px 0 12px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--demo-line);
+  border-radius: 10px;
+  background-color: var(--demo-panel);
+  color: var(--demo-muted);
+  font-size: 12px;
+}
+
 .demo-stage-wrap {
   position: relative;
   border-radius: 20px;

@@ -7,10 +7,12 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use quadton_engine::{find_matches, render_document, RenderOptions};
+use quadton_engine::{element_at, find_matches_in_document, render_document_node, RenderOptions};
+use quadton_html::dom::Document;
 use quadton_html::parse_html;
 use quadton_net::{FetchOutcome, Fetcher};
 use quadton_privacy::{error_message, validate_target_url, ProxyLimits, DEFAULT_LIMITS};
+use quadton_scripts::{plan_external_scripts, FetchDelivery, ScriptLimits, ScriptOptions, ScriptSession};
 pub use quadton_store::{BookmarkEntry, HistoryEntry, Settings, SettingsPatch};
 use quadton_store::{Store, StoreError};
 use serde::{Deserialize, Serialize};
@@ -79,6 +81,10 @@ pub struct PageInfo {
     pub find_index: Option<usize>,
     pub scroll_y: f64,
     pub private_tab: bool,
+    pub script_errors: Vec<String>,
+    pub script_stopped: Option<String>,
+    pub render_count: u64,
+    pub input_focused: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,7 +101,10 @@ struct LoadedPage {
     tab_id: String,
     url: String,
     title: String,
-    html: String,
+    doc: Document,
+    script: Option<ScriptSession>,
+    script_errors: Vec<String>,
+    script_stopped: Option<String>,
     css: String,
     private_tab: bool,
     width: u32,
@@ -103,11 +112,13 @@ struct LoadedPage {
     scroll_y: f64,
     content_height: f64,
     find_query: String,
+    find_count: usize,
     find_index: Option<usize>,
     pixels: Vec<u8>,
     links: Vec<LinkRectInfo>,
     command_count: usize,
     elapsed_ms: f64,
+    render_count: u64,
 }
 
 impl LoadedPage {
@@ -130,11 +141,32 @@ impl LoadedPage {
             command_count: self.command_count,
             elapsed_ms: self.elapsed_ms,
             links: self.links.clone(),
-            find_count: 0,
+            find_count: self.find_count,
             find_index: self.find_index,
             scroll_y: self.scroll_y,
             private_tab: self.private_tab,
+            script_errors: self.script_errors.clone(),
+            script_stopped: self.script_stopped.clone(),
+            render_count: self.render_count,
+            input_focused: self.script.as_ref().and_then(|s| s.focused()).is_some(),
         }
+    }
+
+    fn sync_page_scripts(&mut self) -> bool {
+        self.apply_script_changes()
+    }
+
+    fn apply_script_changes(&mut self) -> bool {
+        let Some(session) = &self.script else {
+            return false;
+        };
+        let dirty = session.take_dirty();
+        if dirty {
+            self.doc = session.document();
+        }
+        self.script_errors = session.errors().into_iter().map(|e| e.message).collect();
+        self.script_stopped = session.stopped();
+        dirty
     }
 
     fn render(&mut self) -> Result<PageInfo, DesktopError> {
@@ -156,9 +188,10 @@ impl LoadedPage {
             active_match: self.find_index,
         };
         let started = Instant::now();
-        let output = render_document(&self.html, &options).ok_or_else(|| {
+        let output = render_document_node(&self.doc, &options).ok_or_else(|| {
             DesktopError::new("render_error", "The Rust engine could not lay out this document.")
         })?;
+        self.render_count = self.render_count.saturating_add(1);
         self.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.width = output.width;
         self.height = output.height;
@@ -196,10 +229,9 @@ impl LoadedPage {
             })
             .collect();
         self.command_count = output.command_count;
+        self.find_count = find_count;
         self.find_index = output.find_index;
-        let mut info = self.info();
-        info.find_count = find_count;
-        Ok(info)
+        Ok(self.info())
     }
 }
 
@@ -381,6 +413,32 @@ impl DesktopCore {
         parts.join("\n")
     }
 
+    async fn fetch_script(&self, url: &str) -> Option<String> {
+        match self.fetcher.fetch(url.to_string(), self.limits).await {
+            FetchOutcome::Ok {
+                status,
+                content_type,
+                body,
+                ..
+            } => {
+                if status >= 400 || body.len() > ScriptLimits::default().max_script_bytes {
+                    return None;
+                }
+                let lower = content_type.to_ascii_lowercase();
+                let textual = lower.contains("javascript")
+                    || lower.contains("ecmascript")
+                    || lower.starts_with("text/")
+                    || lower.is_empty();
+                if textual {
+                    Some(String::from_utf8_lossy(&body).into_owned())
+                } else {
+                    None
+                }
+            }
+            FetchOutcome::Fail { .. } => None,
+        }
+    }
+
     pub async fn load_page(
         &self,
         tab_id: &str,
@@ -419,11 +477,48 @@ impl DesktopCore {
         } else {
             String::new()
         };
+        let limits = ScriptLimits::default();
+        let plan = plan_external_scripts(&html, &final_url, &limits);
+        let mut external_scripts = HashMap::new();
+        for script_url in plan.external_urls {
+            if let Some(code) = self.fetch_script(&script_url).await {
+                external_scripts.insert(script_url, code);
+            }
+        }
+        let mut script_errors: Vec<String> = Vec::new();
+        let session = match ScriptSession::new(
+            &html,
+            &ScriptOptions {
+                base_url: final_url.clone(),
+                now_ms: now_millis().max(0) as u64,
+                limits,
+            },
+            external_scripts,
+        ) {
+            Ok(session) => Some(session),
+            Err(err) => {
+                script_errors.push(err.message);
+                None
+            }
+        };
+        let (doc, script_errors, script_stopped) = if let Some(session) = &session {
+            let _ = session.take_dirty();
+            (
+                session.document(),
+                session.errors().into_iter().map(|e| e.message).collect(),
+                session.stopped(),
+            )
+        } else {
+            (parse_html(&html), script_errors, None)
+        };
         let mut page = LoadedPage {
             tab_id: tab_id.to_string(),
             title: LoadedPage::fallback_title(&final_url),
             url: final_url,
-            html,
+            doc,
+            script: session,
+            script_errors,
+            script_stopped,
             css,
             private_tab,
             width: width.clamp(1, MAX_DIMENSION),
@@ -431,11 +526,13 @@ impl DesktopCore {
             scroll_y: 0.0,
             content_height: 0.0,
             find_query: String::new(),
+            find_count: 0,
             find_index: None,
             pixels: Vec::new(),
             links: Vec::new(),
             command_count: 0,
             elapsed_ms: 0.0,
+            render_count: 0,
         };
         let info = page.render()?;
         if !private_tab {
@@ -488,7 +585,7 @@ impl DesktopCore {
             page.find_index = None;
             return page.render();
         }
-        let matches = find_matches(&page.html, &page.css, page.width, page.height, &trimmed);
+        let matches = find_matches_in_document(&page.doc, &page.css, page.width, page.height, &trimmed);
         if matches.is_empty() {
             page.find_query = trimmed;
             page.find_index = None;
@@ -523,6 +620,125 @@ impl DesktopCore {
             info.find_count = count;
         }
         Ok(info)
+    }
+
+    pub fn tick_page(&self, tab_id: &str, now_ms: u64) -> Result<PageInfo, DesktopError> {
+        let mut pages = self.lock_pages()?;
+        let page = pages
+            .get_mut(tab_id)
+            .ok_or_else(|| DesktopError::new("no_page", "No page is loaded for this tab."))?;
+        if let Some(session) = &page.script {
+            session.tick(now_ms);
+        }
+        let dirty = page.sync_page_scripts();
+        if dirty {
+            page.render()
+        } else {
+            Ok(page.info())
+        }
+    }
+
+    pub fn click_page(&self, tab_id: &str, x: f64, y: f64) -> Result<PageInfo, DesktopError> {
+        let mut pages = self.lock_pages()?;
+        let page = pages
+            .get_mut(tab_id)
+            .ok_or_else(|| DesktopError::new("no_page", "No page is loaded for this tab."))?;
+        if page.script.is_some() && x.is_finite() && y.is_finite() {
+            let options = RenderOptions {
+                extra_css: page.css.clone(),
+                width: page.width,
+                height: page.height,
+                scroll_y: page.scroll_y,
+                find_query: None,
+                active_match: None,
+            };
+            if let Some(node) = element_at(&page.doc, &options, x, y + page.scroll_y) {
+                if let Some(session) = &page.script {
+                    session.click_node(node);
+                }
+            }
+        }
+        let dirty = page.sync_page_scripts();
+        if dirty {
+            page.render()
+        } else {
+            Ok(page.info())
+        }
+    }
+
+    pub fn insert_text_page(&self, tab_id: &str, text: &str) -> Result<PageInfo, DesktopError> {
+        let mut pages = self.lock_pages()?;
+        let page = pages
+            .get_mut(tab_id)
+            .ok_or_else(|| DesktopError::new("no_page", "No page is loaded for this tab."))?;
+        if let Some(session) = &page.script {
+            session.insert_text(text);
+        }
+        let dirty = page.sync_page_scripts();
+        if dirty {
+            page.render()
+        } else {
+            Ok(page.info())
+        }
+    }
+
+    async fn fetch_for_scripts(&self, url: &str) -> FetchDelivery {
+        match validate_target_url(Some(url), &self.limits) {
+            Err(code) => FetchDelivery {
+                error: Some(error_message(code).to_string()),
+                ..FetchDelivery::default()
+            },
+            Ok(check) => match self.fetcher.fetch(check.href, self.limits).await {
+                FetchOutcome::Ok { status, body, .. } => FetchDelivery {
+                    status,
+                    body: String::from_utf8_lossy(&body).into_owned(),
+                    error: None,
+                },
+                FetchOutcome::Fail { message, .. } => FetchDelivery {
+                    error: Some(message),
+                    ..FetchDelivery::default()
+                },
+            },
+        }
+    }
+
+    /// Fire due timers, deliver queued script fetches through the privacy
+    /// fetcher, and repaint only when a script changed the DOM.
+    pub async fn pump_page(&self, tab_id: &str) -> Result<PageInfo, DesktopError> {
+        let requests = {
+            let mut pages = self.lock_pages()?;
+            let page = pages
+                .get_mut(tab_id)
+                .ok_or_else(|| DesktopError::new("no_page", "No page is loaded for this tab."))?;
+            let requests = if let Some(session) = &page.script {
+                session.tick(now_millis().max(0) as u64);
+                session.take_fetch_requests()
+            } else {
+                Vec::new()
+            };
+            page.sync_page_scripts();
+            requests
+        };
+        let mut deliveries = Vec::new();
+        for request in requests {
+            let delivery = self.fetch_for_scripts(&request.url).await;
+            deliveries.push((request.id, delivery));
+        }
+        let mut pages = self.lock_pages()?;
+        let page = pages
+            .get_mut(tab_id)
+            .ok_or_else(|| DesktopError::new("no_page", "No page is loaded for this tab."))?;
+        if let Some(session) = &page.script {
+            for (id, delivery) in deliveries {
+                session.deliver_fetch(id, delivery);
+            }
+        }
+        let dirty = page.sync_page_scripts();
+        if dirty {
+            page.render()
+        } else {
+            Ok(page.info())
+        }
     }
 
     pub fn frame(&self, tab_id: &str) -> Result<Vec<u8>, DesktopError> {
@@ -853,5 +1069,196 @@ mod tests {
         assert!(core.history_list("", 10).unwrap().is_empty());
         core.close_tab("tab");
         assert!(core.frame("tab").is_err());
+    }
+
+    #[tokio::test]
+    async fn loads_script_driven_login_form_and_repaints_on_events() {
+        let html = r#"<html><head><style>
+            body { margin: 0; background-color: #ffffff; }
+            input { display: block; width: 200px; height: 30px; margin: 10px; }
+            button { display: block; width: 140px; height: 30px; margin: 10px; }
+            button:disabled { background-color: #cccccc; }
+            button:enabled { background-color: #0b5fff; color: #ffffff; }
+        </style></head><body>
+        <input id="email" type="text">
+        <button id="go" disabled>Sign in</button>
+        <p id="msg"></p>
+        <script>
+          var email = document.getElementById('email');
+          var go = document.getElementById('go');
+          var msg = document.getElementById('msg');
+          document.addEventListener('DOMContentLoaded', function () {
+            msg.textContent = 'Scripts ready';
+          });
+          email.addEventListener('input', function () {
+            go.disabled = email.value.length === 0;
+          });
+          go.addEventListener('click', function () {
+            msg.textContent = 'Signing in ' + email.value;
+          });
+        </script></body></html>"#;
+        let (core, fake) = test_core(vec![("https://example.com/login", "text/html", html)]);
+        let loaded = core
+            .load_page("tab", "https://example.com/login", 400, 260, false)
+            .await
+            .unwrap();
+        assert!(
+            loaded.script_errors.is_empty(),
+            "errors: {:?}",
+            loaded.script_errors
+        );
+        assert_eq!(loaded.render_count, 1);
+        let initial = core.frame("tab").unwrap();
+        let initial_pixels = initial.clone();
+
+        // Typing into the focused input triggers the input handler; the
+        // disabled button changes to the enabled colour and the DOM repaints.
+        let after_click = core.click_page("tab", 50.0, 25.0).unwrap();
+        assert_eq!(after_click.render_count, 1, "focus alone must not repaint");
+        let typed = core.insert_text_page("tab", "ada").unwrap();
+        assert_eq!(typed.render_count, 2);
+        assert_ne!(core.frame("tab").unwrap(), initial_pixels);
+        assert!(
+            typed.script_errors.is_empty(),
+            "errors: {:?}",
+            typed.script_errors
+        );
+
+        // Clicking the now enabled button runs its handler.
+        let clicked = core.click_page("tab", 50.0, 65.0).unwrap();
+        assert!(clicked.render_count >= 2);
+        assert_eq!(
+            core.tick_page("tab", now_millis() as u64 + 1000)
+                .unwrap()
+                .render_count,
+            clicked.render_count
+        );
+        assert_eq!(fake.calls(), vec!["https://example.com/login".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn timer_and_noop_scripts_only_repaint_when_dom_changes() {
+        let html = r#"<body><p id="out">static</p><script>
+          setTimeout(function () {}, 100);
+          setTimeout(function () {
+            document.getElementById('out').textContent = 'timer fired';
+          }, 200);
+        </script></body>"#;
+        let (core, _) = test_core(vec![("https://example.com/timer", "text/html", html)]);
+        let loaded = core
+            .load_page("tab", "https://example.com/timer", 320, 180, false)
+            .await
+            .unwrap();
+        assert!(
+            loaded.script_errors.is_empty(),
+            "errors: {:?}",
+            loaded.script_errors
+        );
+        assert_eq!(loaded.render_count, 1);
+        let first = core.frame("tab").unwrap();
+        let now = now_millis() as u64;
+        // No timer is due yet, so nothing repaints.
+        let early = core.tick_page("tab", now + 20).unwrap();
+        assert_eq!(early.render_count, 1);
+        // The 100 ms no-op timer fires but no DOM change means no repaint.
+        let quiet = core.tick_page("tab", now + 130).unwrap();
+        assert_eq!(quiet.render_count, 1);
+        assert_eq!(core.frame("tab").unwrap(), first);
+        // The 200 ms timer mutates the DOM and triggers relayout/repaint.
+        let changed = core.tick_page("tab", now + 260).unwrap();
+        assert_eq!(changed.render_count, 2);
+        assert_ne!(core.frame("tab").unwrap(), first);
+        // Further ticks stay quiet once the DOM stops changing.
+        let later = core.tick_page("tab", now + 10_000).unwrap();
+        assert_eq!(later.render_count, 2);
+    }
+
+    #[tokio::test]
+    async fn script_fetch_goes_through_fetcher_and_private_hosts_never_fetch() {
+        let html = r#"<body><p id="out">loading</p><p id="bad">none</p><script>
+          fetch('http://127.0.0.1/secret').then(function () {
+            document.getElementById('bad').textContent = 'unexpected';
+          }).catch(function () {
+            document.getElementById('bad').textContent = 'blocked';
+          });
+          fetch('/api/data').then(function (r) { return r.text(); }).then(function (text) {
+            document.getElementById('out').textContent = text;
+          });
+        </script></body>"#;
+        let (core, fake) = test_core(vec![
+            ("https://example.com/page", "text/html", html),
+            ("https://example.com/api/data", "text/plain", "from api"),
+        ]);
+        let loaded = core
+            .load_page("tab", "https://example.com/page", 320, 200, false)
+            .await
+            .unwrap();
+        assert!(
+            loaded.script_errors.is_empty(),
+            "errors: {:?}",
+            loaded.script_errors
+        );
+        let first = core.frame("tab").unwrap();
+        assert_eq!(fake.calls(), vec!["https://example.com/page".to_string()]);
+        let pumped = core.pump_page("tab").await.unwrap();
+        assert!(
+            pumped.script_errors.is_empty(),
+            "errors: {:?}",
+            pumped.script_errors
+        );
+        assert_eq!(pumped.render_count, 2);
+        assert_ne!(core.frame("tab").unwrap(), first);
+        assert_eq!(
+            fake.calls(),
+            vec![
+                "https://example.com/page".to_string(),
+                "https://example.com/api/data".to_string()
+            ]
+        );
+        // A second pump has no fetch or DOM change and does not repaint.
+        let idle = core.pump_page("tab").await.unwrap();
+        assert_eq!(idle.render_count, 2);
+        assert_eq!(fake.calls().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn external_scripts_fetch_only_public_urls_and_blocked_src_is_quiet() {
+        let html = r#"<head><script src="/app.js"></script>
+            <script src="http://127.0.0.1/evil.js"></script></head>
+            <body><p id="out">none</p><p id="later">not yet</p></body>"#;
+        let app_js = r#"
+          document.getElementById('out').textContent = 'external ran';
+          setTimeout(function () {
+            document.getElementById('later').textContent = 'timer ran';
+          }, 10);
+        "#;
+        let (core, fake) = test_core(vec![
+            ("https://example.com/page", "text/html", html),
+            ("https://example.com/app.js", "application/javascript", app_js),
+        ]);
+        let loaded = core
+            .load_page("tab", "https://example.com/page", 320, 200, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            fake.calls(),
+            vec![
+                "https://example.com/page".to_string(),
+                "https://example.com/app.js".to_string()
+            ]
+        );
+        assert_eq!(loaded.render_count, 1);
+        assert!(
+            loaded
+                .script_errors
+                .iter()
+                .any(|message| message.to_ascii_lowercase().contains("blocked")),
+            "blocked external script should be reported quietly: {:?}",
+            loaded.script_errors
+        );
+        let first = core.frame("tab").unwrap();
+        let changed = core.tick_page("tab", now_millis() as u64 + 1000).unwrap();
+        assert_eq!(changed.render_count, 2);
+        assert_ne!(core.frame("tab").unwrap(), first);
     }
 }

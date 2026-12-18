@@ -19,6 +19,7 @@ members = [
   "crates/quadton-paint",
   "crates/quadton-render",
   "crates/quadton-engine",
+  "crates/quadton-scripts",
   "crates/quadton-wasm",
   "crates/quadton-store",
   "crates/quadton-desktop-core",

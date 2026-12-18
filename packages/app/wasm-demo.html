@@ -29,7 +29,7 @@
         <div>
           <h1>Real pages, rendered by Rust pixels</h1>
           <p>
-            HTML parsing, CSS cascade, layout, paint commands and a software RGBA rasterizer run in a Web Worker.
+            HTML parsing, CSS cascade, layout, paint commands, QuickJS page scripts and a software RGBA rasterizer run in a Web Worker.
             Pick an offline sample or load a live page through the privacy proxy.
           </p>
         </div>
@@ -55,13 +55,14 @@
 
       <p class="demo-note">
         Live URLs are fetched by <code>/api/proxy</code> (GET only, public addresses only, no cookies or referer).
-        Linked stylesheets are fetched the same way, then combined for the engine. No page scripts run in this milestone.
+        Linked stylesheets and public external scripts are fetched the same way. Page scripts run in QuickJS built from the same Rust code as the desktop engine; their fetch and XHR calls go only through the privacy proxy. Try the QuickJS login sample: click the email field and type.
       </p>
 
       <div class="demo-statusbar">
         <p class="demo-status" id="status" role="status" aria-live="polite">Starting the Rust WebAssembly worker…</p>
         <div class="demo-meta" id="scroll-readout">scroll 0 / 0</div>
       </div>
+      <p class="demo-script-note" id="script-note" hidden></p>
 
       <div class="demo-stage-wrap">
         <div class="demo-stage" id="stage">
@@ -74,7 +75,7 @@
       </div>
 
       <footer class="demo-footer">
-        <span>Same Rust crates as the desktop engine: quadton-html, quadton-css, quadton-layout, quadton-paint, quadton-render and quadton-wasm.</span>
+        <span>Same Rust crates as the desktop engine: quadton-html, quadton-css, quadton-layout, quadton-paint, quadton-render, quadton-scripts (QuickJS via rquickjs) and quadton-wasm.</span>
         <span>Quadton Browser · MIT licence</span>
       </footer>
     </main>

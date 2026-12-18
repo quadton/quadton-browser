@@ -67,6 +67,18 @@ export const bridge = {
     return call<PageInfo>('desktop_find', { ...args });
   },
 
+  pumpPage(tabId: string): Promise<PageInfo> {
+    return call<PageInfo>('desktop_pump_page', { tabId });
+  },
+
+  clickPage(tabId: string, x: number, y: number): Promise<PageInfo> {
+    return call<PageInfo>('desktop_click_page', { tabId, x, y });
+  },
+
+  insertText(tabId: string, text: string): Promise<PageInfo> {
+    return call<PageInfo>('desktop_input_text', { tabId, text });
+  },
+
   getFrame,
 
   closeTab(tabId: string): Promise<void> {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Smoke test for the compiled Quadton WASM module. Runs with plain Node:
-// verifies the module has no imports, exports the engine ABI and rasterizes
-// real HTML to RGBA pixels. Pass a path to test another build artifact.
+// verifies the QuickJS clock import, the engine ABI, real HTML rasterization
+// and a script-driven QuickJS page session. Pass a path to test another build artifact.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,7 +31,11 @@ try {
 }
 
 const imports = WebAssembly.Module.imports(module);
-check(imports.length === 0, `module has unexpected imports: ${imports.map((i) => i.module + '.' + i.name).join(', ')}`);
+const allowedImports = new Set(['env.__rquickjs_host_now_us']);
+check(
+  imports.length === 1 && imports.every((i) => i.kind === 'function' && allowedImports.has(i.module + '.' + i.name)),
+  `module imports must be exactly env.__rquickjs_host_now_us, got: ${imports.map((i) => i.module + '.' + i.name).join(', ') || 'none'}`,
+);
 
 const exportNames = new Set(WebAssembly.Module.exports(module).map((e) => e.name));
 const requiredExports = [
@@ -45,13 +49,26 @@ const requiredExports = [
   'qt_height',
   'qt_content_height',
   'qt_command_count',
+  'qt_session_open',
+  'qt_session_render',
+  'qt_session_tick',
+  'qt_session_click',
+  'qt_session_click_id',
+  'qt_session_input_id',
+  'qt_session_input_text',
+  'qt_session_deliver_fetch',
+  'qt_session_status_ptr',
+  'qt_session_status_len',
+  'qt_session_close',
 ];
 for (const name of requiredExports) check(exportNames.has(name), `module is missing export ${name}`);
 
 let engine = null;
 if (problems.length === 0) {
   try {
-    const instance = new WebAssembly.Instance(module, {});
+    const instance = new WebAssembly.Instance(module, {
+      env: { __rquickjs_host_now_us: () => Date.now() * 1000 },
+    });
     engine = instance.exports;
   } catch (err) {
     console.error(`WASM instantiate failed: ${err instanceof Error ? err.message : err}`);
@@ -103,6 +120,86 @@ function countDark(frame) {
     if (frame.pixels[i] < 110 && frame.pixels[i + 1] < 110 && frame.pixels[i + 2] < 110) count++;
   }
   return count;
+}
+
+function countBlue(frame) {
+  let count = 0;
+  for (let i = 0; i < frame.pixels.length; i += 4) {
+    const r = frame.pixels[i];
+    const g = frame.pixels[i + 1];
+    const b = frame.pixels[i + 2];
+    if (r < 80 && g > 50 && g < 150 && b > 200) count++;
+  }
+  return count;
+}
+
+function currentFrame() {
+  const w = engine.qt_width();
+  const h = engine.qt_height();
+  const ptr = engine.qt_pixel_ptr();
+  const len = engine.qt_pixel_len();
+  if (!ptr || len !== w * h * 4) throw new Error(`invalid frame buffer (${len} bytes for ${w}x${h})`);
+  const pixels = new Uint8Array(engine.memory.buffer, ptr, len).slice();
+  return { width: w, height: h, contentHeight: engine.qt_content_height(), commands: engine.qt_command_count(), pixels };
+}
+
+function sessionStatus() {
+  const len = engine.qt_session_status_len();
+  const ptr = engine.qt_session_status_ptr();
+  if (!len || !ptr) return { dirty: false, stopped: null, errors: [], pendingFetches: [], focused: null };
+  return JSON.parse(decoder.decode(new Uint8Array(engine.memory.buffer, ptr, len).slice()));
+}
+
+function sessionOpen(html, base, width, height) {
+  const h = writeString(html);
+  const b = writeString(base);
+  const scripts = writeString('[]');
+  try {
+    return engine.qt_session_open(h.ptr, h.len, b.ptr, b.len, scripts.ptr, scripts.len, width, height, 0, Date.now());
+  } finally {
+    if (h.len) engine.qt_free(h.ptr, h.len);
+    if (b.len) engine.qt_free(b.ptr, b.len);
+    if (scripts.len) engine.qt_free(scripts.ptr, scripts.len);
+  }
+}
+
+function sessionRender(css, width, height, scrollY = 0) {
+  const c = writeString(css);
+  try {
+    const rc = engine.qt_session_render(c.ptr, c.len, width, height, scrollY);
+    if (rc !== 0) throw new Error(`qt_session_render returned ${rc}`);
+    return currentFrame();
+  } finally {
+    if (c.len) engine.qt_free(c.ptr, c.len);
+  }
+}
+
+function sessionInputId(id, value) {
+  const i = writeString(id);
+  const v = writeString(value);
+  try {
+    return engine.qt_session_input_id(i.ptr, i.len, v.ptr, v.len);
+  } finally {
+    if (i.len) engine.qt_free(i.ptr, i.len);
+    if (v.len) engine.qt_free(v.ptr, v.len);
+  }
+}
+
+function sessionClickId(id) {
+  const i = writeString(id);
+  try {
+    return engine.qt_session_click_id(i.ptr, i.len);
+  } finally {
+    if (i.len) engine.qt_free(i.ptr, i.len);
+  }
+}
+
+function framesDiffer(a, b) {
+  if (a.pixels.length !== b.pixels.length) return true;
+  for (let i = 0; i < a.pixels.length; i += 1) {
+    if (a.pixels[i] !== b.pixels[i]) return true;
+  }
+  return false;
 }
 
 if (engine) {
@@ -165,7 +262,89 @@ if (engine) {
     );
     check(pixelAt(scrolled, 10, 10).join(',') === '0,0,255,255', `scrolled frame was ${pixelAt(scrolled, 10, 10)}`);
 
-    const summary = `wasm smoke OK: ${(bytes.length / 1024 / 1024).toFixed(2)} MB, ${exportNames.size} exports, 0 imports, ${page.commands} commands on smoke page, ${dark} text pixels`;
+    // QuickJS script session: a login form whose hint text, enabled button and
+    // click result are all driven by page scripts.
+    const loginHtml = `<!doctype html><html><head><style>
+      body { margin: 0; background-color: #f5f5f7; font-family: sans-serif; color: #1d1d1f; }
+      .wrap { padding: 24px; }
+      h1 { font-size: 30px; margin: 0 0 8px 0; }
+      .eyebrow { color: #0a7ea8; font-size: 12px; font-weight: 700; margin-bottom: 6px; }
+      .hint { color: #5f6368; margin: 0 0 14px 0; }
+      .hint.ready { color: #0a7ea8; font-weight: 700; }
+      .card { background-color: #ffffff; border: 1px solid #dedee4; border-radius: 14px; padding: 20px; }
+      input { display: block; width: 100%; height: 40px; border: 1px solid #b8c4d4; border-radius: 8px; padding: 8px 10px; font-size: 15px; margin-bottom: 10px; }
+      button { display: block; width: 100%; height: 44px; border: 0; border-radius: 10px; font-size: 16px; font-weight: 700; margin-top: 10px; }
+      button:disabled { background-color: #c7d2e0; color: #5c6b80; }
+      button:enabled { background-color: #0b5fff; color: #ffffff; }
+      .result { color: #0b5fff; font-weight: 700; margin: 12px 0 0 0; min-height: 22px; }
+    </style></head><body><div class="wrap">
+      <div class="eyebrow">OFFLINE SAMPLE · QUICKJS</div>
+      <h1>Sign in</h1>
+      <p class="hint" id="hint">Static placeholder</p>
+      <div class="card">
+        <input id="email" type="email" placeholder="you@example.com">
+        <button id="submit" type="button" disabled>Sign in</button>
+        <p id="result" class="result"></p>
+      </div>
+    </div><script>
+      var email = document.getElementById('email');
+      var submit = document.getElementById('submit');
+      var result = document.getElementById('result');
+      var hint = document.getElementById('hint');
+      document.addEventListener('DOMContentLoaded', function () {
+        hint.textContent = 'QuickJS ran before load';
+      });
+      email.addEventListener('input', function () {
+        submit.disabled = email.value.indexOf('@') < 0;
+      });
+      submit.addEventListener('click', function () {
+        result.textContent = 'Signed in as ' + email.value;
+      });
+      fetch('http://127.0.0.1/private').then(function () {
+        result.textContent = 'unexpected fetch';
+      }).catch(function () {});
+      setTimeout(function () { hint.className = 'hint ready'; }, 100);
+    </script></body></html>`;
+    const loginCss = '';
+    const openRc = sessionOpen(loginHtml, 'https://example.com/login', 520, 380);
+    check(openRc === 0, `qt_session_open returned ${openRc}`);
+    let status = sessionStatus();
+    check(status.errors.length === 0, `QuickJS session errors: ${JSON.stringify(status.errors)}`);
+    check(status.pendingFetches.length === 0, `private fetch must not be queued: ${JSON.stringify(status.pendingFetches)}`);
+    const before = sessionRender(loginCss, 520, 380, 0);
+    check(countBlue(before) === 0, `disabled button should not be blue (got ${countBlue(before)} blue pixels)`);
+    check(before.width === 520 && before.height === 380, 'unexpected session viewport');
+
+    const inputRc = sessionInputId('email', 'ada@example.com');
+    check(inputRc === 0, `qt_session_input_id returned ${inputRc}`);
+    status = sessionStatus();
+    check(status.dirty === true, 'input handler should mark the DOM dirty');
+    check(status.errors.length === 0, `QuickJS input errors: ${JSON.stringify(status.errors)}`);
+    const afterTyping = sessionRender(loginCss, 520, 380, 0);
+    check(framesDiffer(before, afterTyping), 'input handler did not repaint the enabled button');
+    const blueAfter = countBlue(afterTyping);
+    check(blueAfter > 5000, `enabled button should paint many blue pixels, got ${blueAfter}`);
+
+    engine.qt_session_tick(Date.now() + 1000);
+    status = sessionStatus();
+    check(status.dirty === true, 'timer with a DOM change should mark the page dirty');
+    const afterTimer = sessionRender(loginCss, 520, 380, 0);
+    check(framesDiffer(afterTyping, afterTimer), 'timer class change did not repaint');
+    engine.qt_session_tick(Date.now() + 5000);
+    status = sessionStatus();
+    check(status.dirty === false, 'timer tick without DOM change must not mark the page dirty');
+
+    const clickRc = sessionClickId('submit');
+    check(clickRc === 0, `qt_session_click_id returned ${clickRc}`);
+    status = sessionStatus();
+    check(status.dirty === true, 'click handler should mark the DOM dirty');
+    check(status.errors.length === 0, `QuickJS click errors: ${JSON.stringify(status.errors)}`);
+    const afterClick = sessionRender(loginCss, 520, 380, 0);
+    check(framesDiffer(afterTimer, afterClick), 'click handler did not update the script-driven result');
+    check(blueAfter > 0, 'enabled button should stay blue');
+    engine.qt_session_close();
+
+    const summary = `wasm smoke OK: ${(bytes.length / 1024 / 1024).toFixed(2)} MB, ${exportNames.size} exports, 1 import (QuickJS clock), ${page.commands} commands on smoke page, ${dark} text pixels, QuickJS login session ${blueAfter} blue button pixels`;
     if (problems.length === 0) console.log(summary);
   } catch (err) {
     problems.push(`smoke render failed: ${err instanceof Error ? err.message : err}`);

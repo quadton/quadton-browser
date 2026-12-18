@@ -62,6 +62,27 @@ fn desktop_find(
 }
 
 #[tauri::command]
+async fn desktop_pump_page(state: State<'_, AppState>, tab_id: String) -> Result<PageInfo, String> {
+    let core = Arc::clone(&state.core);
+    core.pump_page(&tab_id).await.map_err(error_message)
+}
+
+#[tauri::command]
+fn desktop_click_page(
+    state: State<'_, AppState>,
+    tab_id: String,
+    x: f64,
+    y: f64,
+) -> Result<PageInfo, String> {
+    state.core.click_page(&tab_id, x, y).map_err(error_message)
+}
+
+#[tauri::command]
+fn desktop_input_text(state: State<'_, AppState>, tab_id: String, text: String) -> Result<PageInfo, String> {
+    state.core.insert_text_page(&tab_id, &text).map_err(error_message)
+}
+
+#[tauri::command]
 fn desktop_frame(state: State<'_, AppState>, tab_id: String) -> Result<tauri::ipc::Response, String> {
     let bytes = state.core.frame(&tab_id).map_err(error_message)?;
     Ok(tauri::ipc::Response::new(bytes))
@@ -140,6 +161,9 @@ pub fn run() {
             desktop_load_page,
             desktop_scroll_page,
             desktop_find,
+            desktop_pump_page,
+            desktop_click_page,
+            desktop_input_text,
             desktop_frame,
             desktop_close_tab,
             desktop_history_list,

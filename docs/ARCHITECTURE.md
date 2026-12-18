@@ -26,6 +26,7 @@ crates/quadton-layout        box tree, block/inline/flex/table and positioned la
 crates/quadton-paint         layout -> paint command list
 crates/quadton-render        software RGBA8 rasterizer (AA rounded rects, gradients, glyphs, opacity, clips)
 crates/quadton-engine        shared render pipeline: title, link boxes, find matches and highlights
+crates/quadton-scripts       QuickJS page script host via rquickjs (native + WASM): DOM, events, timers, fetch queue, watchdog
 crates/quadton-wasm          C ABI WebAssembly module (cdylib) wrapping quadton-engine
 crates/quadton-privacy       proxy URL/IP/header/content-type policy and blocklist
 crates/quadton-net           Rust fetch client and fetch proxy core
@@ -48,6 +49,7 @@ desktop.html + src/desktop/* (UI only)
         │  Tauri IPC invoke (bridge.ts)
         ▼
 src-tauri commands (desktop_load_page, desktop_frame, desktop_find, desktop_scroll_page,
+                   desktop_pump_page, desktop_click_page, desktop_input_text,
                    desktop_* history/bookmarks/settings)
         │
         ▼
@@ -55,6 +57,7 @@ quadton-desktop-core
   ├─ quadton-privacy validate_target_url + quadton-net ReqwestFetcher (redirects re-validated)
   ├─ linked CSS extraction (max 8) through the same Rust fetcher
   ├─ quadton-engine render_document (native HTML/CSS/layout/paint/rasterize)
+  ├─ quadton-scripts QuickJS session per tab (DOM, events, timers, public fetch through quadton-net)
   ├─ per-tab page cache (resolution, scroll, find, raw RGBA frame)
   └─ quadton-store (SQLite in OS app data dir; private tabs skip history and bookmarks)
 ```
@@ -68,16 +71,19 @@ without a display.
 
 WASM demo flow: `demo.ts` fetches live pages and linked stylesheets only through `proxyFetch` /
 `fetchTextResource` (`/api/proxy`), or picks an offline sample. It sends HTML, combined CSS, viewport size
-and scroll offset to `worker.ts`. The worker owns the WebAssembly instance, writes strings with `qt_alloc`,
-calls `qt_render`, copies the RGBA frame from `qt_pixel_ptr`/`qt_pixel_len`, frees the buffers with
-`qt_free` and transfers the pixel buffer back. The page paints the frame with `ImageData` on a canvas;
-wheel and keyboard scrolling re-render at the new `scroll_y`. The worker uses only same-origin module and
-asset fetches. CSP adds `'wasm-unsafe-eval'` in `script-src` and `worker-src 'self'`; the SPA rewrite in
-`vercel.json` excludes `wasm-demo.html` and `/wasm/`.
+and scroll offset to `worker.ts`. The worker owns the WebAssembly instance, writes strings with `qt_alloc`, opens a QuickJS page session with
+`qt_session_open`, renders with `qt_session_render` and handles clicks, typed text and timer ticks through
+the session ABI. Pending public script fetches are delivered with `qt_session_deliver_fetch`; the demo
+resolves them only through `/api/proxy`. The worker copies the RGBA frame from `qt_pixel_ptr`/`qt_pixel_len`,
+frees buffers with `qt_free` and transfers the pixel buffer back. The page paints the frame with `ImageData`
+on a canvas; wheel and keyboard scrolling re-render at the new `scroll_y`. The legacy `qt_render` ABI is
+kept for simple pages. The worker uses only same-origin module and asset fetches. CSP adds
+`'wasm-unsafe-eval'` in `script-src` and `worker-src 'self'`; the SPA rewrite in `vercel.json` excludes
+`wasm-demo.html` and `/wasm/`.
 
-Page scripts are not part of milestone 3. Milestone 4 embeds QuickJS via `rquickjs` (native and WASM) with
-DOM bindings, events, timers, proxy-only fetch, dirty relayout/repaint, sandbox limits and a timeout/kill
-watchdog, as described in [docs/PLAN.md](PLAN.md).
+Milestone 4 embeds QuickJS via `rquickjs` (native and WASM) in `quadton-scripts` with DOM bindings, events,
+timers, proxy-only fetch/XHR, dirty relayout/repaint, sandbox limits and a timeout/kill watchdog. The module
+imports only the QuickJS wall clock (`env.__rquickjs_host_now_us`). Details are in [docs/PLAN.md](PLAN.md).
 
 ## Engine (`packages/engine`)
 

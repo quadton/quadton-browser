@@ -1,12 +1,32 @@
 // WASM demo controller: loads real pages through the privacy proxy, hands
-// them to the Rust engine worker and paints the returned RGBA frame.
+// them to the Rust engine + QuickJS worker and paints the returned RGBA frame.
 
 import './demo.css';
 import { WASM_SAMPLES, type WasmSample } from './samples';
 import { proxyFetch, fetchTextResource, QuadError } from '../lib/network';
 
-interface RenderedMessage {
-  type: 'rendered';
+interface ScriptErrorInfo {
+  kind: string;
+  message: string;
+}
+
+interface PendingFetch {
+  id: number;
+  url: string;
+  kind: string;
+}
+
+interface SessionStatus {
+  dirty: boolean;
+  stopped: string | null;
+  errors: ScriptErrorInfo[];
+  pendingFetches: PendingFetch[];
+  focused: number | null;
+  clockMs: number;
+}
+
+interface FrameMessage {
+  type: 'frame';
   id: number;
   width: number;
   height: number;
@@ -14,12 +34,16 @@ interface RenderedMessage {
   commandCount: number;
   elapsedMs: number;
   pixels: ArrayBuffer;
+  status?: SessionStatus;
 }
 
 type WorkerReply =
   | { type: 'ready'; bytes: number }
   | { type: 'error'; id?: number; message: string }
-  | RenderedMessage;
+  | { type: 'status'; id: number; status: SessionStatus }
+  | FrameMessage;
+
+const SAMPLE_BASE_URL = 'https://example.com/';
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -31,6 +55,7 @@ const canvas = byId<HTMLCanvasElement>('viewport');
 const ctx = canvas.getContext('2d', { alpha: false });
 const stage = byId<HTMLDivElement>('stage');
 const statusEl = byId<HTMLDivElement>('status');
+const noteEl = byId<HTMLDivElement>('script-note');
 const metaEl = byId<HTMLDivElement>('page-meta');
 const scrollEl = byId<HTMLDivElement>('scroll-readout');
 const urlForm = byId<HTMLFormElement>('url-form');
@@ -42,7 +67,9 @@ const workerBadge = byId<HTMLSpanElement>('worker-badge');
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 
 let ready = false;
-let currentHtml = '';
+let hasSession = false;
+let hasPageScripts = false;
+let pageFocused = false;
 let currentCss = '';
 let currentTitle = '';
 let currentSource = '';
@@ -57,6 +84,7 @@ let loadAbort: AbortController | null = null;
 let resizeTimer = 0;
 let lastWidth = 0;
 let wheelRaf = 0;
+let tickTimer = 0;
 
 function setStatus(text: string, kind: 'info' | 'error' | 'ok' = 'info'): void {
   statusEl.textContent = text;
@@ -82,7 +110,7 @@ function renderSize(): { width: number; height: number } {
 }
 
 function requestRender(): void {
-  if (!ready || !currentHtml) return;
+  if (!ready || !hasSession) return;
   if (inflight) {
     dirty = true;
     return;
@@ -97,7 +125,6 @@ function requestRender(): void {
   worker.postMessage({
     type: 'render',
     id: currentRequestId,
-    html: currentHtml,
     css: currentCss,
     width,
     height,
@@ -105,7 +132,7 @@ function requestRender(): void {
   });
 }
 
-function showFrame(msg: RenderedMessage): void {
+function showFrame(msg: FrameMessage): void {
   if (!ctx) throw new Error('Canvas 2D is not available.');
   const pixels = new Uint8ClampedArray(msg.pixels);
   const image = new ImageData(pixels, msg.width, msg.height);
@@ -121,37 +148,91 @@ function showFrame(msg: RenderedMessage): void {
   setMeta(msg.width, msg.height, msg.contentHeight, msg.commandCount, msg.elapsedMs);
 }
 
+function describeScriptErrors(status: SessionStatus): string {
+  if (status.stopped) return `Script stopped: ${status.stopped}`;
+  if (status.errors.length > 0) return `Script notice: ${status.errors[status.errors.length - 1].message}`;
+  if (status.focused !== null) return 'Page input focused. Type on the keyboard to send input events.';
+  if (hasPageScripts) return 'QuickJS page scripts active.';
+  return '';
+}
+
+function handleStatus(status: SessionStatus): void {
+  pageFocused = status.focused !== null;
+  const note = describeScriptErrors(status);
+  noteEl.hidden = note.length === 0;
+  noteEl.textContent = note;
+  for (const request of status.pendingFetches) {
+    void deliverScriptFetch(request);
+  }
+}
+
+async function deliverScriptFetch(request: PendingFetch): Promise<void> {
+  const signal = loadAbort?.signal;
+  const messageId = ++nextId;
+  try {
+    const res = await proxyFetch(request.url, signal, { credentials: 'same-origin' });
+    const status = Number(res.headers.get('x-quadton-upstream-status') || res.status) || 200;
+    let body = await res.text();
+    if (body.length > 512 * 1024) body = body.slice(0, 512 * 1024);
+    if (signal?.aborted) return;
+    worker.postMessage({
+      type: 'fetch-result',
+      id: messageId,
+      requestId: request.id,
+      ok: true,
+      status,
+      body,
+      error: '',
+    });
+  } catch (err) {
+    if ((err as Error).name === 'AbortError' || signal?.aborted) return;
+    const message = err instanceof QuadError ? err.message : err instanceof Error ? err.message : 'The request failed.';
+    worker.postMessage({
+      type: 'fetch-result',
+      id: messageId,
+      requestId: request.id,
+      ok: false,
+      status: 0,
+      body: '',
+      error: message,
+    });
+  }
+}
+
 worker.onmessage = (event: MessageEvent<WorkerReply>) => {
   const msg = event.data;
   if (!msg || typeof msg !== 'object') return;
   if (msg.type === 'ready') {
     ready = true;
-    workerBadge.textContent = `WASM ready · ${(msg.bytes / 1024 / 1024).toFixed(2)} MB`;
+    workerBadge.textContent = `WASM + QuickJS · ${(msg.bytes / 1024 / 1024).toFixed(2)} MB`;
     workerBadge.dataset.state = 'ready';
-    setStatus('Rust engine loaded in the Web Worker. Rendering the offline article…', 'info');
-    requestRender();
+    setStatus('Rust engine and QuickJS loaded in the Web Worker.', 'info');
+    showSample(WASM_SAMPLES[0]);
     return;
   }
   if (msg.type === 'error') {
-    if (msg.id !== undefined) {
-      inflight = false;
-      if (dirty) {
-        dirty = false;
-        requestRender();
-      }
-    }
+    if (msg.id !== undefined && msg.id === currentRequestId) inflight = false;
     setStatus(msg.message, 'error');
+    if (dirty) {
+      dirty = false;
+      requestRender();
+    }
     return;
   }
-  if (msg.type === 'rendered') {
-    inflight = false;
-    if (msg.id === currentRequestId) {
-      try {
-        showFrame(msg);
-        setStatus(`Rendered ${currentTitle || 'page'} with the Rust engine (${msg.elapsedMs.toFixed(1)} ms).`, 'ok');
-      } catch (err) {
-        setStatus(err instanceof Error ? err.message : 'Could not paint the frame.', 'error');
+  if (msg.type === 'status') {
+    handleStatus(msg.status);
+    return;
+  }
+  if (msg.type === 'frame') {
+    if (msg.id === currentRequestId) inflight = false;
+    try {
+      showFrame(msg);
+      if (msg.status) handleStatus(msg.status);
+      if (msg.id === currentRequestId) {
+        setStatus(`Rendered ${currentTitle || 'page'} with the Rust engine and QuickJS (${msg.elapsedMs.toFixed(1)} ms).`, 'ok');
       }
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : 'Could not paint the frame.', 'error');
     }
     if (dirty) {
       dirty = false;
@@ -166,7 +247,7 @@ worker.onerror = (event) => {
 };
 
 // ---------------------------------------------------------------------------
-// Samples
+// Samples and session opening
 // ---------------------------------------------------------------------------
 
 function setActiveSample(id: string): void {
@@ -175,21 +256,44 @@ function setActiveSample(id: string): void {
   }
 }
 
+function openSession(html: string, css: string, baseUrl: string, scripts: { url: string; code: string }[]): void {
+  if (!ready) return;
+  hasSession = true;
+  hasPageScripts = /<script\b/i.test(html);
+  pageFocused = false;
+  currentCss = css;
+  scrollY = 0;
+  contentHeight = 0;
+  dirty = false;
+  const { width, height } = renderSize();
+  viewHeight = height;
+  lastWidth = width;
+  inflight = true;
+  currentRequestId = ++nextId;
+  worker.postMessage({
+    type: 'open',
+    id: currentRequestId,
+    html,
+    baseUrl,
+    css,
+    scripts,
+    width,
+    height,
+    scrollY,
+  });
+}
+
 function showSample(sample: WasmSample): void {
+  if (!ready) return;
   loadAbort?.abort();
   loadAbort = null;
   loadBtn.disabled = false;
   loadBtn.textContent = 'Load via proxy';
-  currentHtml = sample.html;
-  currentCss = '';
   currentTitle = sample.label;
   currentSource = `offline sample · ${sample.note}`;
-  scrollY = 0;
-  contentHeight = 0;
-  dirty = false;
   setActiveSample(sample.id);
-  setStatus(`Rendering “${sample.label}” locally with the Rust engine…`, 'info');
-  requestRender();
+  setStatus(`Opening “${sample.label}” with the Rust engine and QuickJS…`, 'info');
+  openSession(sample.html, '', SAMPLE_BASE_URL, []);
 }
 
 for (const sample of WASM_SAMPLES) {
@@ -220,6 +324,33 @@ function extractStylesheets(html: string, baseUrl: string): string[] {
     let abs = '';
     try {
       abs = new URL(href, baseUrl).href;
+    } catch {
+      continue;
+    }
+    if (!/^https?:/i.test(abs)) continue;
+    if (!out.includes(abs)) out.push(abs);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+function extractScripts(html: string, baseUrl: string): string[] {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const out: string[] = [];
+  for (const script of Array.from(doc.querySelectorAll('script[src]'))) {
+    const kind = (script.getAttribute('type') || '').split(';')[0].trim().toLowerCase();
+    const classic =
+      kind === '' ||
+      kind === 'text/javascript' ||
+      kind === 'application/javascript' ||
+      kind === 'text/ecmascript' ||
+      kind === 'application/ecmascript';
+    if (!classic) continue;
+    const src = (script.getAttribute('src') || '').trim();
+    if (!src) continue;
+    let abs = '';
+    try {
+      abs = new URL(src, baseUrl).href;
     } catch {
       continue;
     }
@@ -292,22 +423,32 @@ async function loadLivePage(raw: string): Promise<void> {
       if (controller.signal.aborted) return;
       css = parts.filter((part) => part.trim().length > 0).join('\n');
     }
+    const scriptUrls = extractScripts(html, finalUrl);
+    const scripts: { url: string; code: string }[] = [];
+    if (scriptUrls.length > 0) {
+      setStatus(`Fetching ${scriptUrls.length} linked script${scriptUrls.length === 1 ? '' : 's'} through /api/proxy…`, 'info');
+      const codes = await Promise.all(
+        scriptUrls.map((url) =>
+          fetchTextResource(url, controller.signal, { credentials: 'same-origin' }).catch(() => ''),
+        ),
+      );
+      if (controller.signal.aborted) return;
+      for (let i = 0; i < scriptUrls.length; i += 1) {
+        const code = codes[i];
+        if (code && code.trim().length > 0) scripts.push({ url: scriptUrls[i], code });
+      }
+    }
     let host = finalUrl;
     try {
       host = new URL(finalUrl).hostname;
     } catch {
       // keep URL
     }
-    currentHtml = html;
-    currentCss = css;
     currentTitle = documentTitle(html, host);
     currentSource = finalUrl;
-    scrollY = 0;
-    contentHeight = 0;
-    dirty = false;
     urlInput.value = finalUrl;
-    setStatus(`Rendering ${currentTitle} (${html.length.toLocaleString()} chars${css ? `, ${css.length.toLocaleString()} chars CSS` : ''})…`, 'info');
-    requestRender();
+    setStatus(`Rendering ${currentTitle} (${html.length.toLocaleString()} chars${css ? `, ${css.length.toLocaleString()} chars CSS` : ''}) with QuickJS…`, 'info');
+    openSession(html, css, finalUrl, scripts);
     loadBtn.disabled = false;
     loadBtn.textContent = 'Load via proxy';
   } catch (err) {
@@ -325,8 +466,18 @@ urlForm.addEventListener('submit', (event) => {
 });
 
 // ---------------------------------------------------------------------------
-// Scrolling and resizing
+// Page input, scrolling and resizing
 // ---------------------------------------------------------------------------
+
+canvas.addEventListener('click', (event) => {
+  if (!ready || !hasSession) return;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const { width, height } = renderSize();
+  const x = (event.clientX - rect.left) * (width / rect.width);
+  const y = (event.clientY - rect.top) * (height / rect.height);
+  worker.postMessage({ type: 'click', id: ++nextId, x, y, scrollY });
+});
 
 stage.addEventListener(
   'wheel',
@@ -352,6 +503,12 @@ stage.addEventListener(
 
 window.addEventListener('keydown', (event) => {
   if (document.activeElement === urlInput) return;
+  const mod = event.ctrlKey || event.metaKey;
+  if (pageFocused && !mod && !event.altKey && event.key.length === 1) {
+    event.preventDefault();
+    worker.postMessage({ type: 'text', id: ++nextId, text: event.key });
+    return;
+  }
   const page = Math.max(120, viewHeight || 600);
   let dy = 0;
   if (event.key === 'PageDown' || event.key === ' ') dy = page * 0.88;
@@ -373,7 +530,7 @@ const observer = typeof ResizeObserver !== 'undefined'
       if (resizeTimer) window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
         resizeTimer = 0;
-        if (!ready || !currentHtml) return;
+        if (!ready || !hasSession) return;
         const { width } = renderSize();
         if (width !== lastWidth) requestRender();
       }, 120);
@@ -381,17 +538,20 @@ const observer = typeof ResizeObserver !== 'undefined'
   : null;
 observer?.observe(stage);
 
+tickTimer = window.setInterval(() => {
+  if (!ready || !hasSession) return;
+  worker.postMessage({ type: 'tick', id: ++nextId, nowMs: Date.now() });
+}, 250);
+
 window.addEventListener('beforeunload', () => {
   loadAbort?.abort();
+  if (tickTimer) window.clearInterval(tickTimer);
   worker.terminate();
 });
 
-// Start the engine and show the offline article as the first frame.
-setActiveSample('article');
-currentHtml = WASM_SAMPLES[0].html;
-currentCss = '';
-currentTitle = WASM_SAMPLES[0].label;
-setStatus('Starting the Rust WebAssembly worker…', 'info');
+setActiveSample('login');
+noteEl.hidden = true;
+setStatus('Starting the Rust + QuickJS WebAssembly worker…', 'info');
 worker.postMessage({
   type: 'init',
   wasmUrl: new URL('/wasm/quadton_engine.wasm', window.location.origin).toString(),

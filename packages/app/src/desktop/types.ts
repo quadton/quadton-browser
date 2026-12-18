@@ -24,6 +24,10 @@ export interface PageInfo {
   findIndex: number | null;
   scrollY: number;
   privateTab: boolean;
+  scriptErrors: string[];
+  scriptStopped: string | null;
+  renderCount: number;
+  inputFocused: boolean;
 }
 
 export interface HistoryEntry {

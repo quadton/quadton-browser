@@ -62,22 +62,20 @@ fn normalize_title(raw: String) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn layout_for(html: &str, extra_css: &str, width: u32, height: u32) -> Option<(Document, LayoutResult)> {
-    let doc = parse_html(html);
+fn layout_doc(doc: &Document, extra_css: &str, width: u32, height: u32) -> Option<LayoutResult> {
     let mut options = StyleOptions::new(width as f64, height as f64);
     if !extra_css.trim().is_empty() {
         options.extra_css.push(extra_css.to_string());
     }
-    let styles = compute_style_tree(&doc, &options);
-    let layout = layout_document(
-        &doc,
+    let styles = compute_style_tree(doc, &options);
+    layout_document(
+        doc,
         &styles,
         &LayoutOptions {
             viewport_width: width as f64,
             viewport_height: height as f64,
         },
-    )?;
-    Some((doc, layout))
+    )
 }
 
 fn box_bounds(layout: &LayoutResult, id: BoxId, depth: usize) -> Option<(f64, f64, f64, f64)> {
@@ -237,6 +235,12 @@ fn collect_matches(layout: &LayoutResult, query: &str) -> Vec<FindMatch> {
 
 /// Render an HTML document to RGBA pixels and return page geometry, links and find state.
 pub fn render_document(html: &str, options: &RenderOptions) -> Option<RenderResult> {
+    let doc = parse_html(html);
+    render_document_node(&doc, options)
+}
+
+/// Render an existing DOM document. Page scripts mutate this tree in place.
+pub fn render_document_node(doc: &Document, options: &RenderOptions) -> Option<RenderResult> {
     let width = clamp_size(options.width);
     let height = clamp_size(options.height);
     let scroll_y = if options.scroll_y.is_finite() {
@@ -244,9 +248,9 @@ pub fn render_document(html: &str, options: &RenderOptions) -> Option<RenderResu
     } else {
         0.0
     };
-    let (doc, layout) = layout_for(html, &options.extra_css, width, height)?;
+    let layout = layout_doc(doc, &options.extra_css, width, height)?;
     let title = normalize_title(doc.title());
-    let links = collect_links(&doc, &layout);
+    let links = collect_links(doc, &layout);
     let content_height = layout.content_height.max(height as f64);
 
     let query = options
@@ -308,15 +312,56 @@ pub fn render_document(html: &str, options: &RenderOptions) -> Option<RenderResu
 /// Find all text matches without rasterizing pixels. Used by the shell to
 /// choose the active match and scroll it into view before painting.
 pub fn find_matches(html: &str, extra_css: &str, width: u32, height: u32, query: &str) -> Vec<FindMatch> {
+    let doc = parse_html(html);
+    find_matches_in_document(&doc, extra_css, width, height, query)
+}
+
+/// Find text matches in an existing DOM document.
+pub fn find_matches_in_document(
+    doc: &Document,
+    extra_css: &str,
+    width: u32,
+    height: u32,
+    query: &str,
+) -> Vec<FindMatch> {
     let width = clamp_size(width);
     let height = clamp_size(height);
     if query.trim().is_empty() {
         return Vec::new();
     }
-    let Some((_, layout)) = layout_for(html, extra_css, width, height) else {
+    let Some(layout) = layout_doc(doc, extra_css, width, height) else {
         return Vec::new();
     };
     collect_matches(&layout, query)
+}
+
+/// Return the deepest element under a page-space point. Used by the shell to
+/// send mouse clicks to page scripts.
+pub fn element_at(doc: &Document, options: &RenderOptions, x: f64, y: f64) -> Option<quadton_dom::NodeId> {
+    let width = clamp_size(options.width);
+    let height = clamp_size(options.height);
+    let layout = layout_doc(doc, &options.extra_css, width, height)?;
+    let mut best: Option<(f64, quadton_dom::NodeId)> = None;
+    for (id, node) in layout.boxes.iter().enumerate() {
+        let Some(element) = node.element else {
+            continue;
+        };
+        let tag = doc.tag_name(element).unwrap_or("");
+        if tag == "html" || tag == "body" {
+            continue;
+        }
+        let Some((bx, by, bw, bh)) = box_bounds(&layout, id, 0) else {
+            continue;
+        };
+        if x < bx || x > bx + bw || y < by || y > by + bh {
+            continue;
+        }
+        let area = bw * bh;
+        if best.is_none_or(|(best_area, _)| area <= best_area) {
+            best = Some((area, element));
+        }
+    }
+    best.map(|(_, element)| element)
 }
 
 #[cfg(test)]
@@ -366,6 +411,19 @@ mod tests {
         assert!(highlighted.find_y.is_some());
         assert!(highlighted.command_count > plain.command_count);
         assert_ne!(highlighted.pixels, plain.pixels);
+    }
+
+    #[test]
+    fn renders_and_hit_tests_mutated_document() {
+        let mut doc = parse_html("<body style=\"margin:0\"><div id=\"box\" style=\"width:100px;height:40px;background:#cccccc\"></div></body>");
+        let opts = options(200, 100);
+        let before = render_document_node(&doc, &opts).expect("render");
+        let box_id = doc.get_element_by_id("box").unwrap();
+        doc.set_attr(box_id, "style", "width:100px;height:40px;background:#ff0000");
+        let after = render_document_node(&doc, &opts).expect("render");
+        assert_ne!(before.pixels, after.pixels);
+        assert_eq!(element_at(&doc, &opts, 50.0, 20.0), Some(box_id));
+        assert_eq!(element_at(&doc, &opts, 150.0, 20.0), None);
     }
 
     #[test]

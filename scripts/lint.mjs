@@ -174,6 +174,8 @@ const REQUIRED = [
   'packages/app/src/desktop/bridge.ts',
   'packages/app/src/desktop/desktop.css',
   'crates/quadton-engine/src/lib.rs',
+  'crates/quadton-scripts/src/lib.rs',
+  'crates/quadton-scripts/src/bootstrap.js',
   'crates/quadton-store/src/lib.rs',
   'crates/quadton-desktop-core/src/lib.rs',
   'src-tauri/Cargo.toml',

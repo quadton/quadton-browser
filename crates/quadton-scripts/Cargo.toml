@@ -1,0 +1,21 @@
+[package]
+name = "quadton-scripts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "QuickJS page script engine and DOM bindings shared by desktop and WebAssembly."
+
+[dependencies]
+quadton-dom = { path = "../quadton-dom" }
+quadton-html = { path = "../quadton-html" }
+quadton-privacy = { path = "../quadton-privacy" }
+quadton-css = { path = "../quadton-css" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rquickjs = { version = "0.15", features = ["parallel"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rquickjs = "0.15"

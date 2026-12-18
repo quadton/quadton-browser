@@ -104,6 +104,7 @@ export function shellHtml(): string {
         <div class="dt-banners">
           <div id="dt-preview-banner" class="dt-notice" hidden>${icons.alert}<span>Browser preview · native engine runs in the Tauri app</span></div>
           <div id="dt-private-banner" class="dt-notice dt-private-banner" hidden>${icons.mask}<span>Private tab · history and bookmarks are off</span></div>
+          <div id="dt-script-note" class="dt-notice dt-script-note" hidden></div>
         </div>
         <div id="dt-findbar" class="dt-findbar" hidden>
           <span class="dt-find-icon">${icons.find}</span>

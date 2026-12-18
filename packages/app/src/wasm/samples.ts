@@ -82,7 +82,7 @@ const article = `<!doctype html>
     <p class="caption">Figure 1. A gradient panel, an absolutely positioned caption card and a fixed bitmap font — all drawn by quadton-render.</p>
 
     <p>The page you are reading is not a screenshot. Every rectangle, rounded corner, gradient and letter comes from the same Rust crates that will ship in the desktop browser. The Web Worker owns the WebAssembly module, so layout and rasterization never block the controls above.</p>
-    <p>Because the engine returns a plain RGBA buffer, the shell only has to hand that buffer to a canvas. There is no DOM tree to synchronise, no iframe to sandbox and no page script running in the shell's origin. In this milestone a page is still static: the next milestone adds the QuickJS page script engine, DOM bindings and events.</p>
+    <p>Because the engine returns a plain RGBA buffer, the shell only has to hand that buffer to a canvas. There is no DOM tree to synchronise, no iframe to sandbox and no page script running in the shell's origin. Page scripts now run in QuickJS built from the same Rust code for desktop and the web demo. Scripts see explicit DOM and event bindings, while fetch and XMLHttpRequest go only through the privacy layer.</p>
 
     <blockquote>
       “A rendering engine earns trust one pixel at a time. If a line of text wraps correctly here, it will wrap the same way on the desktop and in the browser.”
@@ -143,17 +143,17 @@ const article = `<!doctype html>
     </figure>
 
     <h2 id="notes">Field notes for the next milestones</h2>
-    <p>The next milestone puts this engine behind the desktop shell and cuts the application over to the Rust pipeline. After that comes the page script engine, built on QuickJS through <code>rquickjs</code> and compiled to WebAssembly so desktop and web demo share it.</p>
+    <p>The desktop shell puts this engine behind native Rust crates. The page script engine is built on QuickJS through <code>rquickjs</code> and compiled to WebAssembly, so desktop and the web demo share one script engine.</p>
     <div class="note">
       <strong>Privacy by default.</strong> Pages loaded through the URL box go through <code>/api/proxy</code>: GET only, public addresses only, no cookies, no referer and a strict response allowlist. WebAssembly runs in its own worker with no DOM access.
     </div>
-    <p>Scripts will be sandboxed: DOM bindings and events are explicit APIs, timers are clamped, <code>fetch</code> goes only through the privacy proxy, and a watchdog interrupts scripts that exceed their time or memory budget. DOM changes mark layout dirty and schedule a new frame.</p>
+    <p>Scripts are sandboxed: DOM bindings and events are explicit APIs, timers are clamped, <code>fetch</code> and XHR go only through the privacy layer, and a watchdog stops scripts that exceed their time, memory or node budget. DOM changes mark layout dirty and schedule a new frame; no-op scripts do not loop repaints.</p>
 
     <footer>
       <a href="#story">Back to top</a>
       <a href="#data">Data table</a>
       <a href="#notes">Field notes</a>
-      <p>Quadton Browser · Rust engine milestone 2 · MIT licence</p>
+      <p>Quadton Browser · Rust engine milestone 4 · QuickJS scripts · MIT licence</p>
     </footer>
   </main>
 </body>
@@ -360,7 +360,7 @@ const components = `<!doctype html>
 
     <div class="card">
       <h2>Create an account</h2>
-      <p class="sub">A static preview. Submit buttons are painted but forms do not send data.</p>
+      <p class="sub">Rendered by the Rust engine. Page scripts run in the QuickJS sample on the same page.</p>
       <div class="row">
         <div class="field">
           <label>First name</label>
@@ -409,7 +409,7 @@ const components = `<!doctype html>
           <tr><td><strong>Local tabs</strong></td><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td></tr>
           <tr class="highlight"><td><strong>Rust engine</strong></td><td><span class="tag">Included</span></td><td><span class="tag">Included</span></td><td><span class="tag">Included</span></td></tr>
           <tr><td><strong>Tracker blocking</strong></td><td>Bundled list</td><td>Bundled list</td><td>Bundled list</td></tr>
-          <tr><td><strong>Page scripts</strong></td><td>Roadmap M4</td><td>Roadmap M4</td><td><span class="tag warn">Sandboxed</span></td></tr>
+          <tr><td><strong>Page scripts</strong></td><td><span class="tag">QuickJS</span></td><td><span class="tag">QuickJS</span></td><td><span class="tag warn">Sandboxed</span></td></tr>
           <tr><td><strong>Desktop installers</strong></td><td>Planned</td><td>Planned</td><td>Planned</td></tr>
         </tbody>
       </table>
@@ -426,7 +426,85 @@ const components = `<!doctype html>
 </body>
 </html>`;
 
+
+const login = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>QuickJS sign in</title>
+<style>
+  html, body { margin: 0; padding: 0; background-color: #f5f5f7; }
+  body { color: #1d1d1f; font-family: sans-serif; font-size: 15px; line-height: 1.55; }
+  .wrap { max-width: 620px; margin: 0 auto; padding: 30px 24px 64px 24px; }
+  .eyebrow { color: #0a7ea8; font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+  h1 { font-size: 36px; line-height: 1.15; margin: 10px 0 8px 0; color: #141416; font-weight: 700; }
+  .sub { color: #5f6368; font-size: 16px; margin: 0 0 20px 0; }
+  .sub.ready { color: #0a7ea8; font-weight: 700; }
+  .card { background-color: #ffffff; border: 1px solid #dedee4; border-radius: 18px; padding: 24px; box-shadow: 0 6px 18px rgba(20, 20, 22, 0.06); }
+  label { display: block; font-size: 13px; font-weight: 700; color: #334155; margin-bottom: 6px; }
+  input { display: block; width: 100%; height: 40px; border: 1px solid #b8c4d4; border-radius: 10px; padding: 8px 12px; background-color: #ffffff; color: #182230; font-size: 15px; margin-bottom: 10px; }
+  button { display: block; width: 100%; height: 44px; border: 0; border-radius: 10px; font-size: 15px; font-weight: 700; margin-top: 12px; }
+  button:disabled { background-color: #c7d2e0; color: #5c6b80; }
+  button:enabled { background-color: #0b5fff; color: #ffffff; }
+  .error { color: #b42318; font-size: 13px; margin: 4px 0 0 0; }
+  .error.ok { color: #147a4a; }
+  .result { color: #0b5fff; font-size: 15px; font-weight: 700; margin: 14px 0 0 0; min-height: 22px; }
+  .tip { color: #6e6e73; font-size: 13px; margin: 18px 0 0 0; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="eyebrow">OFFLINE SAMPLE · QUICKJS PAGE SCRIPTS</div>
+    <h1>Sign in to Quadton</h1>
+    <p class="sub" id="hint">Static HTML placeholder — the script has not run.</p>
+    <div class="card">
+      <label for="email">Email address</label>
+      <input id="email" type="email" placeholder="you@example.com">
+      <p id="email-error" class="error">Enter an email address to enable the button.</p>
+      <button id="submit" type="button" disabled>Sign in</button>
+      <p id="result" class="result"></p>
+    </div>
+    <p class="tip">Click the email field on the canvas and type with the keyboard. A QuickJS script listens for <code>input</code> events, enables the button, and handles the click.</p>
+  </div>
+  <script>
+    var email = document.getElementById('email');
+    var submit = document.getElementById('submit');
+    var error = document.getElementById('email-error');
+    var result = document.getElementById('result');
+    var hint = document.getElementById('hint');
+    document.addEventListener('DOMContentLoaded', function () {
+      hint.textContent = 'QuickJS ran before load and wired this form.';
+    });
+    email.addEventListener('input', function () {
+      var ok = email.value.indexOf('@') > 0;
+      submit.disabled = !ok;
+      if (ok) {
+        error.className = 'error ok';
+        error.textContent = 'Email looks good. The button is enabled.';
+      } else {
+        error.className = 'error';
+        error.textContent = 'Enter an email address to enable the button.';
+      }
+    });
+    submit.addEventListener('click', function () {
+      if (submit.disabled) return;
+      result.textContent = 'Signed in as ' + email.value + ' (local demo only).';
+      submit.textContent = 'Signed in';
+    });
+    setTimeout(function () {
+      hint.className = 'sub ready';
+    }, 250);
+  </script>
+</body>
+</html>`;
+
 export const WASM_SAMPLES: WasmSample[] = [
+  {
+    id: 'login',
+    label: 'QuickJS login',
+    note: 'Script-driven login form: input events enable the button and clicks update the page',
+    html: login,
+  },
   {
     id: 'article',
     label: 'Article',

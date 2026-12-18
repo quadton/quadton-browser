@@ -7,6 +7,7 @@ description = "Tauri-independent desktop browser core: native rendering, Rust ne
 
 [dependencies]
 quadton-engine = { path = "../quadton-engine" }
+quadton-scripts = { path = "../quadton-scripts" }
 quadton-html = { path = "../quadton-html" }
 quadton-net = { path = "../quadton-net" }
 quadton-privacy = { path = "../quadton-privacy" }

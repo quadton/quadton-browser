@@ -769,6 +769,14 @@ button {
   background: var(--chrome-hover);
 }
 
+.dt-script-note {
+  max-width: 520px;
+  background-color: #fff7d6;
+  color: #4a3a00;
+  border-color: #f2dc86;
+  font-size: 12px;
+}
+
 .dt-banners {
   position: absolute;
   top: 12px;

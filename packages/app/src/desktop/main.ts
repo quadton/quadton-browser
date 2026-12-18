@@ -36,6 +36,7 @@ interface Tab {
   loading: boolean;
   error: string | null;
   page: PageInfo | null;
+  textChain: Promise<void>;
   scrollY: number;
   findOpen: boolean;
   findQuery: string;
@@ -89,6 +90,7 @@ const loadingEl = byId<HTMLDivElement>('dt-loading');
 const errorEl = byId<HTMLDivElement>('dt-error');
 const previewBannerEl = byId<HTMLDivElement>('dt-preview-banner');
 const privateBannerEl = byId<HTMLDivElement>('dt-private-banner');
+const scriptNoteEl = byId<HTMLDivElement>('dt-script-note');
 const findBarEl = byId<HTMLDivElement>('dt-findbar');
 const findInput = byId<HTMLInputElement>('dt-find-input');
 const findCountEl = byId<HTMLSpanElement>('dt-find-count');
@@ -123,6 +125,7 @@ function makeTab(privateTab: boolean): Tab {
     loading: false,
     error: null,
     page: null,
+    textChain: Promise.resolve(),
     scrollY: 0,
     findOpen: false,
     findQuery: '',
@@ -247,11 +250,25 @@ function renderStatus(): void {
   statusLeftEl.textContent = left;
   if (tab.page) {
     const page = tab.page;
-    statusRightEl.textContent = `${page.width} × ${page.height} px · page ${Math.round(page.contentHeight)} px tall · ${page.commandCount} commands · ${page.elapsedMs.toFixed(1)} ms · Rust native`;
+    statusRightEl.textContent = `${page.width} × ${page.height} px · page ${Math.round(page.contentHeight)} px tall · ${page.commandCount} commands · ${page.elapsedMs.toFixed(1)} ms · Rust native · QuickJS scripts`;
   } else {
     statusRightEl.textContent = state.runtime ? 'Rust engine · privacy layer · SQLite' : 'Tauri desktop preview · backend not connected';
   }
   document.title = tab.page ? `${tab.title} — Quadton Browser` : 'Quadton Browser';
+}
+
+function renderScriptNotice(): void {
+  const tab = activeTab();
+  const page = tab.page;
+  let notice = '';
+  if (page) {
+    const errors = page.scriptErrors ?? [];
+    if (page.scriptStopped) notice = `Script stopped: ${page.scriptStopped}`;
+    else if (errors.length > 0) notice = `Script notice: ${errors[errors.length - 1]}`;
+    else if (page.inputFocused) notice = 'Page input focused. Type on the keyboard to send input events.';
+  }
+  scriptNoteEl.hidden = notice.length === 0;
+  scriptNoteEl.textContent = notice;
 }
 
 function renderFindBar(): void {
@@ -276,6 +293,7 @@ function renderChrome(): void {
   renderViewport();
   renderFindBar();
   renderStatus();
+  renderScriptNotice();
 }
 
 function renderPanel(): void {
@@ -299,6 +317,8 @@ function refreshPanelList(): void {
 }
 
 let toastTimer = 0;
+let pumpTimer = 0;
+let pumpBusy = false;
 let findDebounce = 0;
 let scrollRaf = 0;
 let scrollTarget: Tab | null = null;
@@ -319,6 +339,16 @@ async function paintTabFrame(tab: Tab): Promise<void> {
     ctx.putImageData(image, 0, 0);
   } catch (err) {
     if (state.activeId === tab.id) showToast(errorMessage(err));
+  }
+}
+
+function applyPageUpdate(tab: Tab, info: PageInfo, previous: PageInfo | null): void {
+  tab.page = info;
+  tab.title = info.title || tab.title;
+  if (state.activeId === tab.id) {
+    renderStatus();
+    renderScriptNotice();
+    if (!previous || info.renderCount !== previous.renderCount) void paintTabFrame(tab);
   }
 }
 
@@ -958,7 +988,24 @@ canvas.addEventListener('click', (event) => {
   const tab = activeTab();
   if (!tab.page) return;
   const link = linkAtClientPoint(tab, event.clientX, event.clientY);
-  if (link) void activateUrl(tab, link.href, true);
+  if (link) {
+    void activateUrl(tab, link.href, true);
+    return;
+  }
+  if (!state.runtime) return;
+  const page = tab.page;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const x = (event.clientX - rect.left) * (page.width / rect.width);
+  const y = (event.clientY - rect.top) * (page.height / rect.height) + tab.scrollY;
+  const pageRef = page;
+  void bridge
+    .clickPage(tab.id, x, y)
+    .then((info) => {
+      if (tab.page !== pageRef || state.activeId !== tab.id) return;
+      applyPageUpdate(tab, info, pageRef);
+    })
+    .catch(() => undefined);
 });
 
 canvas.addEventListener('mousemove', (event) => {
@@ -1107,6 +1154,23 @@ document.addEventListener('keydown', (event) => {
   if (typing || state.panel) return;
   const tab = activeTab();
   if (!tab.page) return;
+  if (tab.page.inputFocused && !mod && !event.altKey && event.key.length === 1) {
+    event.preventDefault();
+    const key = event.key;
+    const token = tab.loadToken;
+    tab.textChain = tab.textChain.then(async () => {
+      if (token !== tab.loadToken || !state.runtime) return;
+      try {
+        const info = await bridge.insertText(tab.id, key);
+        if (token !== tab.loadToken) return;
+        const previous = tab.page;
+        applyPageUpdate(tab, info, previous);
+      } catch (err) {
+        if (state.activeId === tab.id) showToast(errorMessage(err));
+      }
+    });
+    return;
+  }
   const pageHeight = viewportWrapEl.clientHeight || 560;
   let dy = 0;
   if (event.key === 'ArrowDown') dy = 52;
@@ -1137,11 +1201,32 @@ darkQuery.addEventListener('change', () => {
 window.addEventListener('beforeunload', () => {
   if (findDebounce) window.clearTimeout(findDebounce);
   if (resizeTimer) window.clearTimeout(resizeTimer);
+  if (pumpTimer) window.clearInterval(pumpTimer);
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
 });
 
 // ---------------------------------------------------------------------------
 // Start
+
+function pumpActiveTab(): void {
+  const tab = activeTab();
+  if (!state.runtime || !tab.page || tab.loading || pumpBusy) return;
+  const pageRef = tab.page;
+  const token = tab.loadToken;
+  pumpBusy = true;
+  void bridge
+    .pumpPage(tab.id)
+    .then((info) => {
+      if (token !== tab.loadToken || tab.page !== pageRef || state.activeId !== tab.id) return;
+      applyPageUpdate(tab, info, pageRef);
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      pumpBusy = false;
+    });
+}
+
+pumpTimer = window.setInterval(pumpActiveTab, 300);
 
 function start(): void {
   state.runtime = hasDesktopRuntime();
