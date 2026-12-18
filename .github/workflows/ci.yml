@@ -2,16 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'rewrite/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'rewrite/**']
 
 permissions:
   contents: read
 
 jobs:
   check:
-    name: Lint, typecheck, test, build
+    name: Lint, typecheck, test, build (v1 Node suite)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -41,3 +41,46 @@ jobs:
 
       - name: Benchmark smoke run
         run: npm run bench
+
+  rust:
+    name: Rust fmt, clippy, test, generated types, wasm check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace
+
+      - name: Generated TypeScript contracts are current
+        run: git diff --exit-code -- packages/contracts
+
+      - name: Portable crates compile for wasm32
+        run: cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy --target wasm32-unknown-unknown
+
+      - name: Build Vercel proxy binary
+        run: cargo build --bin proxy
