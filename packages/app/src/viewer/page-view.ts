@@ -93,7 +93,7 @@ interface OverlayBtn {
   btn: HTMLButtonElement;
 }
 
-const MAX_IMAGES = 24;
+const MAX_IMAGES = 48;
 const MAX_CSS = 48;
 const MAX_CSS_DEPTH = 3;
 const MAX_DOWNLOAD = 12 * 1024 * 1024;
@@ -768,6 +768,8 @@ export class PageView {
       seen.add(item.raw);
       queue.push({ raw: item.raw, y: item.y });
     }
+    // Load the images nearest the top of the page first (header icons and hero art).
+    queue.sort((a, b) => a.y - b.y);
     const list = queue.slice(0, MAX_IMAGES);
     const lazy = this.host.store.state.settings.lazyImages;
     const above = lazy ? list.filter((q) => q.y <= this.viewH * 1.6) : list;

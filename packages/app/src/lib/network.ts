@@ -236,8 +236,26 @@ async function decodeBlob(blob: Blob): Promise<LoadedImage> {
 export async function fetchImage(url: string, opts: { signal?: AbortSignal; maxBytes?: number } = {}): Promise<LoadedImage> {
   if (url.startsWith('data:')) {
     try {
-      const res = await fetch(url);
-      const blob = await res.blob();
+      const comma = url.indexOf(',');
+      if (comma < 0) throw new Error('bad data url');
+      const meta = url.slice(5, comma);
+      const payload = url.slice(comma + 1);
+      const type = (meta.split(';')[0] || 'text/plain').trim();
+      let blob: Blob;
+      if (/;base64/i.test(meta)) {
+        const bin = atob(payload.replace(/\s+/g, ''));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        blob = new Blob([bytes], { type });
+      } else {
+        let text = payload;
+        try {
+          text = decodeURIComponent(payload);
+        } catch {
+          // keep the raw payload when it contains stray percent signs
+        }
+        blob = new Blob([text], { type });
+      }
       return await decodeBlob(blob);
     } catch {
       throw new QuadError('decode_error', 'The image could not be decoded.');
