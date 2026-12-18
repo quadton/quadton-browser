@@ -22,6 +22,7 @@ function walk(dir) {
 
 function isAsset(file) {
   const name = path.basename(file);
+  if (!/^Quadton Browser_/i.test(name)) return false;
   if (name.endsWith('.sig')) return false;
   return allowed.some((ext) => name.endsWith(ext));
 }
