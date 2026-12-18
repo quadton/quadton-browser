@@ -15,7 +15,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Download patch
-        run: curl -fsSL -o /tmp/fix.patch 'https://tmpfiles.org/dl/1797553547.c0da46f0a492d909/wGARGUCRISF6/fix-round.patch'
+        run: curl -fsSL -o /tmp/fix.patch 'https://tmpfiles.org/dl/1797553786.4657d83f6d8f0a8d/wbAKGaCf2UXf/fix-round.patch'
       - name: Apply patch
         id: apply
         run: |
