@@ -11,7 +11,7 @@ This branch (`gecko`) holds the first Gecko-based Quadton Browser alpha. It is b
   - `0002-quadton-about-version.patch`: changes the About dialog version string to `Quadton Browser 4.0.0-alpha.1 (based on Firefox { $version }, { $bits }-bit)`. `$version` is Firefox ESR's display version, `153.9.0esr`.
 - `gecko/start/quadton-start.html` — local start page (inline CSS/SVG, CSP, no scripts or network requests on load) with quick links and pointers to uBlock Origin on AMO and an adblock test.
 - `gecko/branding/quadton/` — branding overlay copied over a copy of `browser/branding/official` at build time:
-  - `configure.sh`: `MOZ_APP_DISPLAYNAME=Quadton Browser`
+  - `configure.sh`: `MOZ_APP_DISPLAYNAME="Quadton Browser"` (quoted so the space is preserved)
   - `branding.nsi`, `locales/en-US/brand.ftl`, `locales/en-US/brand.properties`, `pref/firefox-branding.js`
   - `content/`: `q` icon, wordmark, About dialog CSS, generic PDF icon
   - generated `q` icons (`firefox.ico`, `firefox64.ico`, `newtab.ico`, `newwindow.ico`, `pbmode.ico`, `document.ico`, `document_pdf.ico`, `installer.ico`) and tile/default PNGs

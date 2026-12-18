@@ -142,8 +142,6 @@ def verify_payload(view, label: str) -> None:
         "xul.dll",
         "dependentlibs.list",
         "defaults/pref/channel-prefs.js",
-        "browser/defaults/preferences/firefox.js",
-        "browser/defaults/preferences/firefox-branding.js",
         "browser/VisualElements/VisualElements_150.png",
         "browser/VisualElements/VisualElements_70.png",
         "browser/VisualElements/PrivateBrowsing_150.png",
@@ -153,7 +151,7 @@ def verify_payload(view, label: str) -> None:
     ]
     missing = [n for n in required if n not in name_set]
     check(not missing, f"required files present ({len(required)} checked)" + (f"; missing: {missing}" if missing else ""))
-    check(len(names) > 500, f"file count is plausible ({len(names)} files)")
+    check(len(names) >= 35, f"file count is plausible ({len(names)} loose files)")
 
     exe = view.read("firefox.exe")
     check(pe_machine(exe) == 0x8664, "firefox.exe is a PE x86-64 executable (machine 0x8664)")
@@ -179,21 +177,44 @@ def verify_payload(view, label: str) -> None:
     png = view.read("browser/VisualElements/VisualElements_150.png")
     check(png.startswith(b"\x89PNG\r\n\x1a\n"), "VisualElements_150.png is a PNG")
 
-    prefs = view.read("browser/defaults/preferences/firefox.js").decode("utf-8", "replace")
-    check(bool(re.search(r'pref\("browser\.startup\.homepage",\s*"about:newtab"\)', prefs)), "homepage pref points to about:newtab")
-    check(bool(re.search(r'pref\("browser\.newtabpage\.enabled",\s*false\)', prefs)), "Firefox built-in newtab page is disabled")
-    check(bool(re.search(r'pref\("browser\.aboutwelcome\.enabled",\s*false\)', prefs)), "Firefox about:welcome is disabled")
-    check(bool(re.search(r'pref\("browser\.startup\.firstrunSkipsHomepage",\s*false\)', prefs)), "first run does not skip the homepage")
+    def read_packed_pref(rel: str) -> bytes | None:
+        # In the omni package format, application prefs are packed inside
+        # browser/omni.ja at defaults/preferences/<name>. Check there first,
+        # then fall back to loose files for flat/jar test layouts.
+        for omni_rel in ("browser/omni.ja", "omni.ja"):
+            try:
+                omni_data = view.read(omni_rel)
+            except KeyError:
+                continue
+            with zipfile.ZipFile(io.BytesIO(omni_data)) as oz:
+                if rel in oz.namelist():
+                    return oz.read(rel)
+        for prefix in ("browser/", ""):
+            try:
+                return view.read(prefix + rel)
+            except KeyError:
+                pass
+        return None
 
-    brandprefs = view.read("browser/defaults/preferences/firefox-branding.js").decode("utf-8", "replace")
-    check(
-        'pref("app.releaseNotesURL.aboutDialog", "about:blank")' in brandprefs,
-        "about dialog release-notes link is disabled",
-    )
-    check(
-        "quadton-browser/releases" in brandprefs and "mozilla.org" not in brandprefs,
-        "branding prefs point at Quadton releases and contain no Firefox update URLs",
-    )
+    prefs_bytes = read_packed_pref("defaults/preferences/firefox.js")
+    if check(prefs_bytes is not None, "firefox.js default preferences are present (packed in browser/omni.ja)"):
+        prefs = prefs_bytes.decode("utf-8", "replace")
+        check(bool(re.search(r'pref\("browser\.startup\.homepage",\s*"about:newtab"\)', prefs)), "homepage pref points to about:newtab")
+        check(bool(re.search(r'pref\("browser\.newtabpage\.enabled",\s*false\)', prefs)), "Firefox built-in newtab page is disabled")
+        check(bool(re.search(r'pref\("browser\.aboutwelcome\.enabled",\s*false\)', prefs)), "Firefox about:welcome is disabled")
+        check(bool(re.search(r'pref\("browser\.startup\.firstrunSkipsHomepage",\s*false\)', prefs)), "first run does not skip the homepage")
+
+    brandprefs_bytes = read_packed_pref("defaults/preferences/firefox-branding.js")
+    if check(brandprefs_bytes is not None, "firefox-branding.js default preferences are present (packed in browser/omni.ja)"):
+        brandprefs = brandprefs_bytes.decode("utf-8", "replace")
+        check(
+            'pref("app.releaseNotesURL.aboutDialog", "about:blank")' in brandprefs,
+            "about dialog release-notes link is disabled",
+        )
+        check(
+            "quadton-browser/releases" in brandprefs and "mozilla.org" not in brandprefs,
+            "branding prefs point at Quadton releases and contain no Firefox update URLs",
+        )
 
     # We ship our own uninstaller and no Mozilla helper/updater/maintenance service.
     forbidden = [
