@@ -86,7 +86,10 @@ jobs:
         run: git diff --exit-code -- packages/contracts
 
       - name: Portable crates compile for wasm32
-        run: cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy -p quadton-text -p quadton-layout -p quadton-paint -p quadton-render -p quadton-engine -p quadton-wasm --target wasm32-unknown-unknown
+        run: cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy -p quadton-text -p quadton-layout -p quadton-paint -p quadton-render -p quadton-engine -p quadton-scripts -p quadton-wasm --target wasm32-unknown-unknown
+
+      - name: Ensure clang is present for the QuickJS WASM build
+        run: clang --version
 
       - name: Build WASM engine and smoke check fresh output
         run: |
@@ -139,7 +142,7 @@ jobs:
         run: npm ci
 
       - name: Test native engine, store, desktop core and WASM wrapper
-        run: cargo test -p quadton-engine -p quadton-store -p quadton-desktop-core -p quadton-wasm
+        run: cargo test -p quadton-engine -p quadton-scripts -p quadton-store -p quadton-desktop-core -p quadton-wasm
 
       - name: Clippy Tauri shell
         run: cargo clippy -p quadton-desktop --all-targets -- -D warnings
