@@ -7,6 +7,7 @@ import {
   extractReader,
   buildReaderPage,
   collectResourceRequests,
+  collectStyleImageRequests,
   hitTest,
   findInLayout,
   walkElements,
@@ -579,7 +580,17 @@ export class PageView {
 
   private resolveImageUrl(raw: string): string {
     if (raw.startsWith('data:')) return raw;
-    if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+    if (raw.startsWith('/') && !raw.startsWith('//')) {
+      // Root-relative page assets belong to the page origin; internal pages use shell assets.
+      if (/^https?:/i.test(this.baseUrl)) {
+        try {
+          return new URL(raw, this.baseUrl).href;
+        } catch {
+          return raw;
+        }
+      }
+      return raw;
+    }
     return resolveUrl(raw, this.baseUrl);
   }
 
@@ -733,11 +744,10 @@ export class PageView {
     });
     await Promise.all(cssWorkers);
     if (seq !== this.seq || !this.session) return;
-    if (fetched.size > 0) this.renderNow();
-
     // Collect image sources in document order with their laid-out priority.
-    this.session.render();
-    const layout = this.layout;
+    const rendered = this.session.render();
+    const layout = rendered.layout;
+    if (fetched.size > 0) this.renderNow();
     const seen = new Set<string>();
     const queue: { raw: string; y: number }[] = [];
     walkElements(this.session.document, (el) => {
@@ -752,6 +762,12 @@ export class PageView {
       }
       queue.push({ raw: src, y });
     });
+    // CSS background and mask icons (for example Wikipedia's header icons).
+    for (const item of collectStyleImageRequests(this.session.document, rendered.styles, layout)) {
+      if (seen.has(item.raw)) continue;
+      seen.add(item.raw);
+      queue.push({ raw: item.raw, y: item.y });
+    }
     const list = queue.slice(0, MAX_IMAGES);
     const lazy = this.host.store.state.settings.lazyImages;
     const above = lazy ? list.filter((q) => q.y <= this.viewH * 1.6) : list;

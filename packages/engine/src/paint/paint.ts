@@ -14,6 +14,7 @@ export type PaintCommand =
   | { op: 'popOpacity' }
   | { op: 'drawText'; x: number; y: number; text: string; font: string; color: RGBA; underline?: boolean; lineThrough?: boolean }
   | { op: 'drawImage'; src: string; x: number; y: number; w: number; h: number; radii?: Radii; fit?: 'fill' | 'contain' | 'cover' }
+  | { op: 'drawMask'; src: string; x: number; y: number; w: number; h: number; color: RGBA; radii?: Radii; fit?: 'fill' | 'contain' | 'cover' }
   | {
       op: 'drawSvg';
       x: number;
@@ -53,12 +54,19 @@ function isTransparent(c: RGBA): boolean {
   return c.a <= 0;
 }
 
-function bgImageUrl(style: Style): string | null {
-  const raw = style.get('background-image') || 'none';
-  if (raw === 'none') return null;
+function urlFromCssImage(raw: string): string | null {
+  if (!raw || raw === 'none') return null;
   const m = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/i.exec(raw);
   if (!m) return null;
   return (m[1] ?? m[2] ?? m[3] ?? '').trim() || null;
+}
+
+function bgImageUrl(style: Style): string | null {
+  return urlFromCssImage(style.get('background-image') || 'none');
+}
+
+function maskImageUrl(style: Style): string | null {
+  return urlFromCssImage(style.get('mask-image') || 'none') ?? urlFromCssImage(style.get('-webkit-mask-image') || 'none');
 }
 
 function splitTopLevelParens(input: string, sep: string): string[] {
@@ -199,9 +207,14 @@ function borderWidth(style: Style, side: string): number {
 function paintFrame(commands: PaintCommand[], x: number, y: number, w: number, h: number, style: Style): void {
   if (w <= 0 || h <= 0) return;
   const radii = radiiOf(style, Math.min(w, h));
-  const bg = style.getColor('background-color');
+  const mask = maskImageUrl(style);
+  const rawBg = style.getColor('background-color');
+  // For mask icons the background colour is the icon tint, not a filled box.
+  const bg = mask ? { r: 0, g: 0, b: 0, a: 0 } : rawBg;
+  const maskColor = !isTransparent(rawBg) ? rawBg : style.getColor('color');
   const bgRaw = style.get('background-image') || 'none';
-  const img = bgImageUrl(style);
+  const img = mask ? null : bgImageUrl(style);
+  const imgFit: 'contain' | 'cover' = img && /^data:image\/svg|\.svg(?:\?|$)|format=original/i.test(img) ? 'contain' : 'cover';
   const grad = parseLinearGradient(bgRaw);
   const shadow = parseBoxShadow(style);
   if (shadow && shadow.color.a > 0) {
@@ -234,7 +247,8 @@ function paintFrame(commands: PaintCommand[], x: number, y: number, w: number, h
       commands.push({ op: 'fillRect', x: x + ix, y: y + iy, w: iw, h: ih, color: bg, radii: innerRadii });
     }
     if (grad && iw > 0 && ih > 0) commands.push({ op: 'linearGradient', x: x + ix, y: y + iy, w: iw, h: ih, angle: grad.angle, stops: grad.stops, radii: innerRadii });
-    if (img && iw > 0 && ih > 0) commands.push({ op: 'drawImage', src: img, x: x + ix, y: y + iy, w: iw, h: ih, radii: innerRadii, fit: 'cover' });
+    if (img && iw > 0 && ih > 0) commands.push({ op: 'drawImage', src: img, x: x + ix, y: y + iy, w: iw, h: ih, radii: innerRadii, fit: imgFit });
+    if (mask && iw > 0 && ih > 0) commands.push({ op: 'drawMask', src: mask, x: x + ix, y: y + iy, w: iw, h: ih, color: maskColor, radii: innerRadii, fit: 'contain' });
     return;
   }
   if (!isTransparent(bg)) {
@@ -248,7 +262,12 @@ function paintFrame(commands: PaintCommand[], x: number, y: number, w: number, h
     commands.push(cmd);
   }
   if (img) {
-    const cmd: PaintCommand = { op: 'drawImage', src: img, x, y, w, h, fit: 'cover' };
+    const cmd: PaintCommand = { op: 'drawImage', src: img, x, y, w, h, fit: imgFit };
+    if (radii) cmd.radii = radii;
+    commands.push(cmd);
+  }
+  if (mask) {
+    const cmd: PaintCommand = { op: 'drawMask', src: mask, x, y, w, h, color: maskColor, fit: 'contain' };
     if (radii) cmd.radii = radii;
     commands.push(cmd);
   }

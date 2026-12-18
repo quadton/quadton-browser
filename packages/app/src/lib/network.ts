@@ -26,6 +26,7 @@ const PROXY_MESSAGES: Record<string, string> = {
   too_many_redirects: 'The site redirected too many times.',
   unsupported_type: 'This file type cannot be displayed by the browser engine.',
   upstream_error: 'The site could not be reached.',
+  bot_challenge: 'This site blocks automated access.',
   bad_url: 'The address is not valid.',
   rate_limited: 'Too many requests from this address. Wait a moment and try again.',
 };
@@ -47,6 +48,16 @@ async function errorFromResponse(res: Response, url: string): Promise<QuadError>
     }
   }
   if (headerCode) return new QuadError(headerCode, describeProxyError(headerCode), res.status);
+  if (res.status === 403 || res.status === 429 || res.status === 503) {
+    try {
+      const text = await res.clone().text();
+      if (/just a moment|cf-chl|challenge-platform|checking your browser|verify you are human|attention required|captcha/i.test(text)) {
+        return new QuadError('bot_challenge', describeProxyError('bot_challenge'), res.status);
+      }
+    } catch {
+      // ignore body read failures
+    }
+  }
   if (res.status === 404 || res.status === 405 || res.status === 501) {
     return new QuadError('proxy_unavailable', 'The fetch proxy is not available at /api/proxy. Run "npm run proxy" locally or deploy with Vercel.', res.status);
   }

@@ -496,6 +496,8 @@ export function errorInfo(code: string, url: string, extra?: string): ErrorInfo 
       return { code, title: 'Too many requests', message: 'The fetch proxy limits how many requests one address can make each minute. Wait a few seconds, then try again.', url, detail: extra };
     case 'script_required':
       return { code, title: 'This page needs JavaScript', message: 'The page sent almost no HTML content and depends on scripts to build itself. Quadton does not run page scripts, so there is nothing to show. Try another address or open the gallery to see pages that work without scripts.', url };
+    case 'bot_challenge':
+      return { code, title: 'This site blocks automated access', message: 'This site blocks automated access. Quadton does not try to pass bot checks. Try another address or open this site in a regular browser.', url };
     case 'upstream_error':
     default:
       return { code, title: 'The site could not be reached', message: 'The site refused the request or returned an error. It may be down, or it may block automated fetches.', url, detail: extra };

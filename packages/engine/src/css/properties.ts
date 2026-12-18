@@ -96,6 +96,7 @@ function expandBackground(values: string[]): ExpandedDeclaration[] {
     { property: 'background-image', value: 'none' },
     { property: 'background-repeat', value: 'repeat' },
     { property: 'background-position', value: '0% 0%' },
+    { property: 'background-size', value: 'auto' },
   ];
   let colorSeen = false;
   let imageSeen = false;
@@ -117,7 +118,9 @@ function expandBackground(values: string[]): ExpandedDeclaration[] {
     } else if (positions.has(lower) || /^[+-]?[\d.]+(%|px|em|rem|vw|vh)?$/.test(lower)) {
       // A bare number is not a position in the shorthand but is harmless here.
       if (posParts.length < 2) posParts.push(lower);
-    } else if (lower === 'scroll' || lower === 'fixed' || lower === 'local' || lower === 'border-box' || lower === 'padding-box' || lower === 'content-box' || lower === 'cover' || lower === 'contain') {
+    } else if (lower === 'cover' || lower === 'contain') {
+      out[4] = { property: 'background-size', value: lower };
+    } else if (lower === 'scroll' || lower === 'fixed' || lower === 'local' || lower === 'border-box' || lower === 'padding-box' || lower === 'content-box') {
       // Accepted and ignored in v1.
     } else if (!colorSeen && parseColor(v)) {
       out[0] = { property: 'background-color', value: v };
@@ -478,7 +481,7 @@ export const SHORTHAND_LONGHANDS: Record<string, string[]> = {
   'border-color': ['border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'],
   border: ['border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'],
   'border-radius': ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'],
-  background: ['background-color', 'background-image', 'background-repeat', 'background-position'],
+  background: ['background-color', 'background-image', 'background-repeat', 'background-position', 'background-size'],
   font: ['font-style', 'font-variant', 'font-weight', 'font-size', 'line-height', 'font-family'],
   flex: ['flex-grow', 'flex-shrink', 'flex-basis'],
   gap: ['row-gap', 'column-gap'],
@@ -543,6 +546,12 @@ export const INITIAL_VALUES: Record<string, string> = {
   'background-image': 'none',
   'background-repeat': 'repeat',
   'background-position': '0% 0%',
+  'background-size': 'auto',
+  'mask-image': 'none',
+  '-webkit-mask-image': 'none',
+  'mask-size': 'auto',
+  'mask-repeat': 'repeat',
+  'mask-position': '0% 0%',
   color: 'rgb(0, 0, 0)',
   'font-family': 'sans-serif',
   'font-size': '16px',

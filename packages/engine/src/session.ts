@@ -151,6 +151,33 @@ export function renderHTML(html: string, options: RenderOptions, paintOpts: Pain
   return out;
 }
 
+/** CSS background/mask image URLs that the host should fetch for the current layout. */
+export function collectStyleImageRequests(
+  doc: QDocument,
+  styles: Map<QElement, Style>,
+  layout?: LayoutResult,
+): { raw: string; y: number }[] {
+  const out: { raw: string; y: number }[] = [];
+  const seen = new Set<string>();
+  walkElements(doc, (el) => {
+    const style = styles.get(el);
+    if (!style) return;
+    const box = layout?.boxForElement.get(el);
+    const y = box ? box.y : 0;
+    for (const prop of ['background-image', 'mask-image', '-webkit-mask-image', 'list-style-image']) {
+      const value = style.get(prop) || '';
+      if (!value || value === 'none') continue;
+      for (const m of value.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi)) {
+        const raw = (m[1] ?? m[2] ?? m[3] ?? '').trim();
+        if (!raw || seen.has(raw)) continue;
+        seen.add(raw);
+        out.push({ raw, y });
+      }
+    }
+  });
+  return out;
+}
+
 /** URLs that the host should fetch before/while rendering. */
 export function collectResourceRequests(doc: QDocument): { stylesheets: string[]; images: string[] } {
   const stylesheets: string[] = [];

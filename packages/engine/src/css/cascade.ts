@@ -61,6 +61,8 @@ s, strike, del { text-decoration-line: line-through; }
 a:any-link { color: #0b57d0; text-decoration-line: underline; cursor: pointer; }
 th { text-align: center; }
 td, th { padding: 1px; vertical-align: middle; }
+td[align="right"] { padding-right: 4px; }
+td.votelinks { padding-right: 4px; }
 hr { border: 1px solid #d0d7de; margin: 0.5em auto; height: 0; }
 mark { background-color: #ffff00; color: #000000; }
 center { text-align: -webkit-center; }
@@ -256,7 +258,7 @@ const LENGTH_PROPERTIES = new Set([
 const BORDER_WIDTH_PROPERTIES = new Set(['border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'outline-width']);
 const BORDER_WIDTH_KEYWORDS: Record<string, string> = { thin: '1px', medium: '3px', thick: '5px' };
 
-function substituteVars(value: string, custom: Record<string, string>, depth = 0): string {
+function substituteVars(value: string, custom: Record<string, string>, depth = 0, resolving: Set<string> = new Set()): string {
   if (depth > 12 || !value.includes('var(')) return value;
   let out = '';
   let i = 0;
@@ -286,10 +288,12 @@ function substituteVars(value: string, custom: Record<string, string>, depth = 0
     const name = value.slice(idx + 4, comma === -1 ? j : comma).trim();
     const fallback = comma === -1 ? '' : value.slice(comma + 1, j).trim();
     let replacement: string | undefined;
-    if (name.startsWith('--') && name in custom) {
-      replacement = substituteVars(custom[name], custom, depth + 1);
+    if (name.startsWith('--') && name in custom && !resolving.has(name)) {
+      resolving.add(name);
+      replacement = substituteVars(custom[name], custom, depth + 1, resolving);
+      resolving.delete(name);
     }
-    if (replacement === undefined || replacement === '') replacement = fallback ? substituteVars(fallback, custom, depth + 1) : '';
+    if (replacement === undefined || replacement === '') replacement = fallback ? substituteVars(fallback, custom, depth + 1, resolving) : '';
     out += replacement;
     i = j + 1;
   }
@@ -464,6 +468,15 @@ export function computeStyleTree(doc: QDocument, options: StyleOptions = {}): Ma
       }
       winners.set(prop, { value: decl.value, w, a, b, c, d, o: ruleOrder, i: declIndex });
     };
+    // HTML presentational hints for legacy tables (width, bgcolor).
+    const tagName = el.tagName;
+    if (tagName === 'table' || tagName === 'td' || tagName === 'th') {
+      const wAttr = (el.getAttribute('width') ?? '').trim();
+      if (/^\d+(?:\.\d+)?%$/.test(wAttr)) declare({ property: 'width', value: wAttr, important: false }, 0, [0, 0, 0], -1, 0);
+      else if (/^\d+(?:\.\d+)?$/.test(wAttr)) declare({ property: 'width', value: `${wAttr}px`, important: false }, 0, [0, 0, 0], -1, 0);
+    }
+    const bgAttr = (el.getAttribute('bgcolor') ?? '').trim();
+    if (bgAttr) declare({ property: 'background-color', value: bgAttr, important: false }, 0, [0, 0, 0], -1, 1);
     for (const rule of candidatesFor(uaIndex, el)) {
       const spec = matchSpecificity(el, rule.selectors);
       if (!spec) continue;
@@ -668,6 +681,9 @@ export function computeStyleTree(doc: QDocument, options: StyleOptions = {}): Ma
     }
     // Normalize some keywords.
     if (values['background-image'] && values['background-image'] !== 'none') values['background-image'] = rawPreserve(declared('background-image') ?? values['background-image']);
+    for (const mp of ['mask-image', '-webkit-mask-image']) {
+      if (values[mp] && values[mp] !== 'none') values[mp] = rawPreserve(declared(mp) ?? values[mp]);
+    }
     if (values['font-family'] && /^["']/.test(values['font-family'])) values['font-family'] = values['font-family'].replace(/^["']|["']$/g, '');
 
     const style = new Style(values, custom);

@@ -69,6 +69,63 @@ function drawImageCommand(ctx: CanvasRenderingContext2D, cmd: Extract<PaintComma
   ctx.restore();
 }
 
+const maskTintCache = new WeakMap<object, Map<string, HTMLCanvasElement>>();
+
+function tintedMask(res: ImageResource, color: RGBA): HTMLCanvasElement | null {
+  const data = res.data as Drawable | undefined;
+  if (!data) return null;
+  const key = `${Math.round(color.r)},${Math.round(color.g)},${Math.round(color.b)},${color.a}`;
+  let byColor = maskTintCache.get(res);
+  if (!byColor) {
+    byColor = new Map();
+    maskTintCache.set(res, byColor);
+  }
+  const cached = byColor.get(key);
+  if (cached) return cached;
+  const { w, h } = imageSize(res);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.ceil(w));
+  canvas.height = Math.max(1, Math.ceil(h));
+  const c = canvas.getContext('2d');
+  if (!c) return null;
+  try {
+    c.drawImage(data, 0, 0, canvas.width, canvas.height);
+    c.globalCompositeOperation = 'source-in';
+    c.fillStyle = rgba(color);
+    c.fillRect(0, 0, canvas.width, canvas.height);
+  } catch {
+    return null;
+  }
+  byColor.set(key, canvas);
+  return canvas;
+}
+
+function drawMaskCommand(ctx: CanvasRenderingContext2D, cmd: Extract<PaintCommand, { op: 'drawMask' }>, images: Record<string, ImageResource>): void {
+  const res = images[cmd.src];
+  if (!res || cmd.w <= 0 || cmd.h <= 0) return;
+  const tinted = tintedMask(res, cmd.color);
+  if (!tinted) return;
+  ctx.save();
+  if (cmd.radii) {
+    roundRectPath(ctx, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radii);
+    ctx.clip();
+  }
+  try {
+    if (cmd.fit === 'fill') {
+      ctx.drawImage(tinted, cmd.x, cmd.y, cmd.w, cmd.h);
+    } else {
+      const { w, h } = imageSize(res);
+      const scale = cmd.fit === 'cover' ? Math.max(cmd.w / w, cmd.h / h) : Math.min(cmd.w / w, cmd.h / h);
+      const dw = w * scale;
+      const dh = h * scale;
+      ctx.drawImage(tinted, cmd.x + (cmd.w - dw) / 2, cmd.y + (cmd.h - dh) / 2, dw, dh);
+    }
+  } catch {
+    // A broken mask must never break the frame.
+  }
+  ctx.restore();
+}
+
 /**
  * Execute paint commands. The caller sets the base transform (device pixel ratio
  * and zoom) and translates by -scrollY before calling. pushTransform/popTransform
@@ -133,6 +190,9 @@ export function executeCommands(ctx: CanvasRenderingContext2D, commands: PaintCo
       }
       case 'drawImage':
         drawImageCommand(ctx, cmd, images);
+        break;
+      case 'drawMask':
+        drawMaskCommand(ctx, cmd, images);
         break;
       case 'drawSvg': {
         if (cmd.w <= 0 || cmd.h <= 0) break;

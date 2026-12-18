@@ -49,6 +49,7 @@ export const ERROR_STATUS = {
   too_many_redirects: 508,
   unsupported_type: 415,
   upstream_error: 502,
+  bot_challenge: 403,
   method_not_allowed: 405,
   origin_not_allowed: 403,
   missing_url: 400,
@@ -67,6 +68,7 @@ export const ERROR_MESSAGES = {
   too_many_redirects: 'The site redirected too many times.',
   unsupported_type: 'This file type cannot be loaded in the browser.',
   upstream_error: 'The site could not be reached.',
+  bot_challenge: 'This site blocks automated access.',
   method_not_allowed: 'Only GET requests are supported.',
   origin_not_allowed: 'Cross-origin requests to the proxy are not allowed.',
   missing_url: 'No address was given.',
@@ -385,6 +387,17 @@ function rawGet(targetUrl, { timeoutMs, maxBytes }) {
   });
 }
 
+/** True when an upstream response is a bot challenge or CAPTCHA page. */
+export function isBotChallengeResponse(status, headers, body) {
+  if (status !== 403 && status !== 429 && status !== 503) return false;
+  const mitigated = String((headers && (headers['cf-mitigated'] || headers['CF-Mitigated'])) || '').toLowerCase();
+  if (mitigated.includes('challenge')) return true;
+  const text = Buffer.isBuffer(body) ? body.subarray(0, 16384).toString('utf8').toLowerCase() : String(body || '').slice(0, 16384).toLowerCase();
+  if (!text) return false;
+  if (text.includes('just a moment') && (text.includes('cloudflare') || text.includes('challenge') || text.includes('cf-chl'))) return true;
+  return /cf-chl|challenge-platform|checking your browser|verify you are human|attention required|captcha/.test(text);
+}
+
 /**
  * Fetch a validated URL, following and re-validating redirects.
  * Returns { ok: true, status, contentType, body, finalUrl, headers } or { ok: false, code, message }.
@@ -408,6 +421,7 @@ export async function fetchUpstream(rawUrl, options = {}) {
       current = next;
       continue;
     }
+    if (isBotChallengeResponse(res.status, res.headers, res.body)) return fail('bot_challenge');
     const contentType = String(res.headers['content-type'] || '');
     if (!isAllowedContentType(contentType)) return fail('unsupported_type');
     const base = contentType.split(';')[0].trim().toLowerCase();

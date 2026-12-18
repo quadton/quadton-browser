@@ -213,7 +213,8 @@ export function resolveLength(raw: string, ctx: LengthContext): number | null {
     case 'rem':
       return value * ctx.rootFontSize;
     case 'ch':
-      return value * ctx.fontSize * 0.5;
+      // Advance width of the '0' glyph. Most sans-serif faces are close to 0.6em.
+      return value * ctx.fontSize * 0.6;
     case 'ex':
       return value * ctx.fontSize * 0.52;
     case '%':
