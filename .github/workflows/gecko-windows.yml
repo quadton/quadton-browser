@@ -20,10 +20,6 @@ env:
   QUADTON_VERSION: "4.0.0-alpha.1"
   SOURCE_URL: "https://archive.mozilla.org/pub/firefox/releases/153.9.0esr/source/firefox-153.9.0esr.source.tar.xz"
   SOURCE_SHA512: "fbb4216481440e9c3ba390c3ca1522d751dfafade5e7c3befcf61a569fe0c7b7563b65d7cb94d817f88b781bc08d7b891d1ffba6f562beee083897c9c5317a23"
-  GECKO_PARENT: ${{ runner.temp }}/gecko-ci
-  GECKO_SRC: ${{ runner.temp }}/gecko-ci/firefox-153.9.0
-  OBJDIR: ${{ runner.temp }}/gecko-ci/firefox-153.9.0/obj-quadton-win64
-  ARTIFACT_DIR: ${{ github.workspace }}/dist/quadton
 
 jobs:
   build:
@@ -127,6 +123,7 @@ jobs:
       - name: Download and verify Firefox ESR source
         run: |
           set -euo pipefail
+          GECKO_PARENT="$RUNNER_TEMP/gecko-ci"
           mkdir -p "$GECKO_PARENT"
           TARBALL="$RUNNER_TEMP/firefox-${GECKO_VERSION}.source.tar.xz"
           rm -f "$TARBALL"
@@ -138,6 +135,8 @@ jobs:
       - name: Extract source and pin ESR 153.9.0esr
         run: |
           set -euo pipefail
+          GECKO_PARENT="$RUNNER_TEMP/gecko-ci"
+          GECKO_SRC="$GECKO_PARENT/firefox-153.9.0"
           tar -xJf "$RUNNER_TEMP/firefox-${GECKO_VERSION}.source.tar.xz" -C "$GECKO_PARENT"
           rm -f "$RUNNER_TEMP/firefox-${GECKO_VERSION}.source.tar.xz"
           test -f "$GECKO_SRC/config/milestone.txt"
@@ -149,6 +148,7 @@ jobs:
       - name: Apply Quadton patch set and branding overlay
         run: |
           set -euo pipefail
+          GECKO_SRC="$RUNNER_TEMP/gecko-ci/firefox-153.9.0"
           cd "$GECKO_SRC"
           shopt -s nullglob
           patches=("$GITHUB_WORKSPACE"/gecko/patches/*.patch)
@@ -182,6 +182,7 @@ jobs:
       - name: Bootstrap Firefox build dependencies
         run: |
           set -euo pipefail
+          GECKO_SRC="$RUNNER_TEMP/gecko-ci/firefox-153.9.0"
           cd "$GECKO_SRC"
           ./mach --no-interactive bootstrap --application-choice=browser
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -194,6 +195,7 @@ jobs:
       - name: Configure Windows x64 cross-build
         run: |
           set -euo pipefail
+          GECKO_SRC="$RUNNER_TEMP/gecko-ci/firefox-153.9.0"
           cd "$GECKO_SRC"
           export PATH="$HOME/.cargo/bin:/usr/local/cargo/bin:$PATH"
           export MOZCONFIG="$GITHUB_WORKSPACE/gecko/mozconfig.win64"
@@ -207,6 +209,8 @@ jobs:
       - name: Build Firefox (Windows x64)
         run: |
           set -euo pipefail
+          GECKO_SRC="$RUNNER_TEMP/gecko-ci/firefox-153.9.0"
+          OBJDIR="$GECKO_SRC/obj-quadton-win64"
           cd "$GECKO_SRC"
           export PATH="$HOME/.cargo/bin:/usr/local/cargo/bin:$PATH"
           export MOZCONFIG="$GITHUB_WORKSPACE/gecko/mozconfig.win64"
@@ -222,6 +226,8 @@ jobs:
       - name: Stage package with make-package-internal (skip Windows-only Mozilla installer)
         run: |
           set -euo pipefail
+          GECKO_SRC="$RUNNER_TEMP/gecko-ci/firefox-153.9.0"
+          OBJDIR="$GECKO_SRC/obj-quadton-win64"
           cd "$GECKO_SRC"
           export PATH="$HOME/.cargo/bin:/usr/local/cargo/bin:$PATH"
           export MOZCONFIG="$GITHUB_WORKSPACE/gecko/mozconfig.win64"
@@ -257,6 +263,8 @@ jobs:
       - name: Package portable ZIP, NSIS installer, SHA256SUMS and smoke check
         run: |
           set -euo pipefail
+          OBJDIR="$RUNNER_TEMP/gecko-ci/firefox-153.9.0/obj-quadton-win64"
+          ARTIFACT_DIR="$GITHUB_WORKSPACE/dist/quadton"
           rm -rf "$ARTIFACT_DIR"
           bash "$GITHUB_WORKSPACE/gecko/scripts/package-alpha.sh" "$OBJDIR/dist/firefox" "$ARTIFACT_DIR"
           echo "=== Artifacts ==="
@@ -284,6 +292,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
+          ARTIFACT_DIR="$GITHUB_WORKSPACE/dist/quadton"
           TAG="v${QUADTON_VERSION}"
           TITLE="Quadton Browser v4.0.0-alpha.1 (Gecko ESR 153.9.0)"
           OUT="$ARTIFACT_DIR"
@@ -331,6 +340,8 @@ jobs:
       - name: Diagnostics on failure
         if: failure()
         run: |
+          OBJDIR="$RUNNER_TEMP/gecko-ci/firefox-153.9.0/obj-quadton-win64"
+          ARTIFACT_DIR="$GITHUB_WORKSPACE/dist/quadton"
           echo "=== Failure diagnostics (UTC $(date -u +%FT%TZ)) ==="
           df -h / || true
           free -h || true
