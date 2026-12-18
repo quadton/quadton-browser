@@ -1,6 +1,7 @@
 name: M6 sync
 
 on:
+  workflow_dispatch:
   push:
     branches: [rewrite/rust-engine]
 
@@ -9,7 +10,7 @@ permissions:
 
 jobs:
   sync:
-    if: github.event.head_commit.message == 'Run M6 sync on push'
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Run M6 sync on push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
