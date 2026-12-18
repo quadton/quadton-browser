@@ -1,0 +1,15 @@
+[package]
+name = "quadton-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native Rust rendering pipeline shared by the desktop shell and WebAssembly demo."
+
+[dependencies]
+quadton-html = { path = "../quadton-html" }
+quadton-dom = { path = "../quadton-dom" }
+quadton-css = { path = "../quadton-css" }
+quadton-layout = { path = "../quadton-layout" }
+quadton-paint = { path = "../quadton-paint" }
+quadton-render = { path = "../quadton-render" }
+quadton-text = { path = "../quadton-text" }

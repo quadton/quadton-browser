@@ -46,6 +46,7 @@ export default defineConfig({
       input: {
         main: path.resolve(dir, 'index.html'),
         wasmDemo: path.resolve(dir, 'wasm-demo.html'),
+        desktop: path.resolve(dir, 'desktop.html'),
       },
     },
   },

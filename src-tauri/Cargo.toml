@@ -1,0 +1,23 @@
+[package]
+name = "quadton-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Tauri desktop shell for Quadton Browser with the native Rust engine."
+
+[lib]
+name = "quadton_desktop_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "quadton-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+quadton-desktop-core = { path = "../crates/quadton-desktop-core" }
+quadton-net = { path = "../crates/quadton-net" }
+quadton-store = { path = "../crates/quadton-store" }

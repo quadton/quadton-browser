@@ -10,7 +10,8 @@
     "preview": "vite preview --host 0.0.0.0 --port 4173"
   },
   "dependencies": {
-    "@quadton/engine": "1.0.0-alpha.1"
+    "@quadton/engine": "1.0.0-alpha.1",
+    "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {
     "vite": "^5.4.11"

@@ -100,6 +100,8 @@ pub struct TextFragment {
     pub font: FontSpec,
     pub underline: bool,
     pub line_through: bool,
+    /// Nearest enclosing `<a>` element, used by the engine to build link hit boxes.
+    pub anchor: Option<NodeId>,
 }
 
 #[derive(Debug, Clone, Default)]

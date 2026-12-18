@@ -1,0 +1,19 @@
+[package]
+name = "quadton-desktop-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Tauri-independent desktop browser core: native rendering, Rust networking and SQLite state."
+
+[dependencies]
+quadton-engine = { path = "../quadton-engine" }
+quadton-html = { path = "../quadton-html" }
+quadton-net = { path = "../quadton-net" }
+quadton-privacy = { path = "../quadton-privacy" }
+quadton-store = { path = "../quadton-store" }
+url = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+quadton-contracts = { path = "../quadton-contracts" }
+tokio = { workspace = true }

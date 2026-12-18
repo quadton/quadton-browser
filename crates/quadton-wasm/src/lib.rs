@@ -1,13 +1,10 @@
 //! WebAssembly ABI for the Quadton engine. The module uses a plain C ABI
 //! so no wasm-bindgen toolchain is required; the Web Worker calls these exports.
+//! Rendering itself runs in `quadton-engine`, shared with the native desktop shell.
 
 use std::sync::Mutex;
 
-use quadton_css::{compute_style_tree, StyleOptions};
-use quadton_html::parse_html;
-use quadton_layout::{layout_document, LayoutOptions};
-use quadton_paint::{paint_layout, PaintOptions};
-use quadton_render::{rasterize, RenderOptions};
+use quadton_engine::{render_document as render_engine, RenderOptions, RenderResult};
 
 struct EngineOutput {
     pixels: Vec<u8>,
@@ -19,14 +16,6 @@ struct EngineOutput {
 
 static OUTPUT: Mutex<Option<EngineOutput>> = Mutex::new(None);
 
-pub struct RenderResult {
-    pub pixels: Vec<u8>,
-    pub width: u32,
-    pub height: u32,
-    pub content_height: f64,
-    pub command_count: usize,
-}
-
 /// Render an HTML document with optional extra author CSS to RGBA pixels.
 pub fn render_document(
     html: &str,
@@ -35,45 +24,17 @@ pub fn render_document(
     height: u32,
     scroll_y: f64,
 ) -> Option<RenderResult> {
-    let width = width.clamp(1, 4096);
-    let height = height.clamp(1, 4096);
-    let doc = parse_html(html);
-    let mut options = StyleOptions::new(width as f64, height as f64);
-    if !extra_css.trim().is_empty() {
-        options.extra_css.push(extra_css.to_string());
-    }
-    let styles = compute_style_tree(&doc, &options);
-    let layout = layout_document(
-        &doc,
-        &styles,
-        &LayoutOptions {
-            viewport_width: width as f64,
-            viewport_height: height as f64,
+    render_engine(
+        html,
+        &RenderOptions {
+            extra_css: extra_css.to_string(),
+            width,
+            height,
+            scroll_y,
+            find_query: None,
+            active_match: None,
         },
-    )?;
-    let content_height = layout.content_height.max(height as f64);
-    let commands = paint_layout(
-        &layout,
-        &PaintOptions {
-            scroll_y: scroll_y.max(0.0),
-        },
-    );
-    let command_count = commands.len();
-    let canvas = rasterize(
-        &commands,
-        width,
-        height,
-        RenderOptions {
-            scroll_y: scroll_y.max(0.0),
-        },
-    );
-    Some(RenderResult {
-        pixels: canvas.into_pixels(),
-        width,
-        height,
-        content_height,
-        command_count,
-    })
+    )
 }
 
 /// Allocate a buffer inside the wasm linear memory for JS to write into.

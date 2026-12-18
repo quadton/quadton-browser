@@ -10,9 +10,9 @@ Quadton Browser is a privacy-first web browser with its own rendering engine by 
 - Version: 1.0.0-alpha.1
 - Owner: Genesis (Bunny), Quadton
 
-> **Rust engine rewrite (milestone 2: pixels + WASM).** Branch `rewrite/rust-engine` adds the Rust raster pipeline (`quadton-text`, `quadton-layout`, `quadton-paint`, `quadton-render`, `quadton-wasm`), a prebuilt WebAssembly module at `packages/app/public/wasm/quadton_engine.wasm` (rebuild with `npm run build:wasm`), and serves a Web Worker demo at `/wasm-demo.html` that renders offline samples and live pages fetched through `/api/proxy` (GET only, same privacy policy).
+> **Rust engine rewrite (milestone 3: Tauri desktop shell).** Branch `rewrite/rust-engine` adds the Tauri 2 desktop app (`src-tauri`, package `quadton-desktop`) where the Rust engine runs natively. The TypeScript desktop UI (`packages/app/desktop.html`, `packages/app/src/desktop/*`) is UI only: tabs, address bar, history, bookmarks, find, private mode, settings and brand themes. Pages load through the Rust `quadton-net` and `quadton-privacy` layer; history, bookmarks and settings live in a local SQLite store (`quadton-store`). `quadton-engine` is the shared native render pipeline, and `quadton-wasm` wraps it for the `/wasm-demo.html` Web Worker demo (prebuilt module at `packages/app/public/wasm/quadton_engine.wasm`, rebuild with `npm run build:wasm`).
 >
-> Milestone 1 (`0de7653`) added the Rust workspace (`crates/quadton-*`), the Rust fetch proxy (`api/proxy.rs`), generated TypeScript contracts (`packages/contracts/src/`) and captured v1 parity fixtures (`fixtures/v1/`). TypeScript stays the language for the shell, UI and extensions. Page scripts are in scope for **milestone 4** using QuickJS through `rquickjs`, compiled natively and to WebAssembly so desktop and the web demo share the same script engine; extensions will compile to QuickJS bytecode/scripts in milestone 5. The full milestone order (desktop cutover, QuickJS DOM bindings, events, timers, proxy-only fetch, relayout/repaint on DOM changes, sandbox limits, timeout/kill for runaway scripts) and the final GitHub release gate are in [docs/PLAN.md](docs/PLAN.md). Production and the frozen v1 suite stay on `main` / `v1`. See [docs/PARITY.md](docs/PARITY.md).
+> Milestone 2 (`d778c66`) added the Rust raster pipeline, WebAssembly module and demo. Milestone 1 (`0de7653`) added the Rust workspace (`crates/quadton-*`), the Rust fetch proxy (`api/proxy.rs`), generated TypeScript contracts (`packages/contracts/src/`) and captured v1 parity fixtures (`fixtures/v1/`). TypeScript stays the language for the shell, UI and extensions. Page scripts are in scope for **milestone 4** using QuickJS through `rquickjs`, compiled natively and to WebAssembly so desktop and the web demo share the same script engine; extensions will compile to QuickJS bytecode/scripts in milestone 5. The full milestone order and the final GitHub release gate are in [docs/PLAN.md](docs/PLAN.md). Production and the frozen v1 suite stay on `main` / `v1`. See [docs/PARITY.md](docs/PARITY.md).
 
 > **Alpha status.** This is a working v1 alpha, not a replacement for a mainstream browser. Read [What works and what does not](#what-works-and-what-does-not) before you try it on real sites.
 
@@ -72,6 +72,21 @@ npm run build      # builds the engine and the app into packages/app/dist
 npm run proxy      # http://localhost:3000  (app, /api/proxy, /api/health)
 ```
 
+Desktop app (Tauri 2, Linux needs the WebKitGTK/GTK development libraries):
+
+```bash
+npm run desktop:dev     # tauri dev: starts the Vite frontend and the native Tauri window
+npm run desktop:build   # tauri build: frontend + Rust release binary + installer bundles
+npm run desktop:build -- --no-bundle   # frontend + Rust release binary only
+```
+
+In a container without a display or WebKitGTK libraries, use the pure Rust crates and the frontend preview instead:
+
+```bash
+cargo test -p quadton-engine -p quadton-store -p quadton-desktop-core -p quadton-wasm
+npm run build && npm run preview -w @quadton/app   # opens /desktop.html as a browser preview (no backend)
+```
+
 Checks:
 
 ```bash
@@ -86,15 +101,17 @@ npm run build:wasm # rebuild the Rust engine for wasm32 and copy it to public/wa
 npm run icons      # regenerate the brand SVG/PNG assets
 ```
 
-Rust workspace checks (milestone 2):
+Rust workspace checks (milestone 3; `quadton-desktop` needs the Tauri system libraries, so the pure checks exclude it):
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # fixtures, layout/paint/render tests, wasm ABI tests, writes packages/contracts/src/
-cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy -p quadton-text -p quadton-layout -p quadton-paint -p quadton-render -p quadton-wasm --target wasm32-unknown-unknown
+cargo clippy --workspace --all-targets --exclude quadton-desktop -- -D warnings
+cargo test --workspace --exclude quadton-desktop   # fixtures, engine/layout/paint/render tests, store, desktop core, wasm ABI tests, writes packages/contracts/src/
+cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy -p quadton-text -p quadton-layout -p quadton-paint -p quadton-render -p quadton-engine -p quadton-wasm --target wasm32-unknown-unknown
 npm run build:wasm                     # cargo build -p quadton-wasm --target wasm32-unknown-unknown --release + copy
 node scripts/check-wasm.mjs            # Node smoke test of packages/app/public/wasm/quadton_engine.wasm
+cargo clippy -p quadton-desktop --all-targets -- -D warnings   # with WebKitGTK/GTK libs installed
+npm run desktop:build -- --no-bundle    # with WebKitGTK/GTK libs installed
 cargo build --bin proxy                # Vercel Rust function binary
 node_modules/.bin/vite-node scripts/capture-v1-fixtures.mjs   # recapture v1 fixtures
 ```
@@ -135,10 +152,12 @@ Honest reading: parse and paint are inside target; **style and layout are over t
 ```
 packages/engine/   @quadton/engine: HTML, CSS, layout, paint, reader (no DOM, no browser code)
 packages/app/      shell: tabs, omnibox, privacy centre, canvas viewer, internal pages, demos
+                   desktop.html + src/desktop/*: UI-only Tauri desktop shell
 packages/contracts/ generated TypeScript contract types (ts-rs)
 server/            proxy-core.mjs (frozen v1), proxy-server.mjs (local Node server)
 api/proxy.rs       Vercel Rust serverless fetch proxy
-crates/            Rust workspace: contracts, dom, html, css, privacy, net
+crates/            Rust workspace: contracts, dom, html, css, privacy, net, text, layout, paint, render, engine, wasm, store, desktop-core
+src-tauri/         Tauri 2 desktop host (package quadton-desktop), config, capabilities and icons
 fixtures/v1/       captured v1 fixture outputs for Rust parity tests
 brand/             icon, wordmark, banners (SVG + PNG), copied to packages/app/public/brand
 docs/              architecture, privacy, roadmap, benchmarks, parity
@@ -155,7 +174,7 @@ Vitest covers the engine (HTML tokenizer/parser, CSS, cascade, layout, paint, re
 - 7 test files, 187 tests in the frozen v1 suite, including real-world coverage: user-agent defaults, links, external stylesheets and `@import`, inline styles, `light-dark()`, `@supports`/`@layer`, mixed inline runs, images, floats, grid basics, flex wrap, positioning, CSS variables, `calc()`, media queries, `:has()`, font shorthand, gradients, opacity, box-shadow, visibility, overflow clips, `noscript`, lazy `data-src`, and the proxy rate limit.
 - Milestone 1 ports the HTML, CSS, blocklist and proxy tests to Rust and adds captured v1 fixture parity tests in `fixtures/v1/`; the mapping is in [docs/PARITY.md](docs/PARITY.md). Milestone 2 adds Rust tests for the bitmap font, layout, paint commands, rasterizer and WASM C ABI, plus a Node smoke test that instantiates the committed `.wasm` module and checks rendered pixels.
 - Coverage thresholds: lines 70, functions 75, statements 70 (run `npm test` for the current numbers; new tests raised engine coverage).
-- GitHub Actions workflow `.github/workflows/ci.yml` keeps the v1 Node checks (`npm ci`, lint, typecheck, test, build, benchmark), adds WASM demo/artifact checks, and a Rust job (`cargo fmt`, `clippy -D warnings`, `cargo test --workspace`, generated contract diff, wasm32 check for the engine crates, WASM release build + smoke check, proxy binary build) for `main` and `rewrite/**` branches.
+- GitHub Actions workflow `.github/workflows/ci.yml` keeps the v1 Node checks (`npm ci`, lint, typecheck, test, build, benchmark), adds WASM demo and desktop shell output checks, a Rust job (`cargo fmt`, `clippy -D warnings` and `cargo test` excluding the Tauri crate, generated contract diff, wasm32 check for the portable crates, WASM release build + smoke check, proxy binary build), and a `desktop` job that installs WebKitGTK/GTK libraries, runs the pure engine/store/desktop-core tests, clippy for `quadton-desktop` and builds the Tauri app without installers for `main` and `rewrite/**` branches. Desktop installers are built later in milestone 6.
 
 ## Licence
 

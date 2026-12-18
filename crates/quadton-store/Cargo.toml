@@ -1,0 +1,10 @@
+[package]
+name = "quadton-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SQLite local store for Quadton desktop settings, history and bookmarks."
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { workspace = true }

@@ -18,7 +18,11 @@ members = [
   "crates/quadton-layout",
   "crates/quadton-paint",
   "crates/quadton-render",
+  "crates/quadton-engine",
   "crates/quadton-wasm",
+  "crates/quadton-store",
+  "crates/quadton-desktop-core",
+  "src-tauri",
 ]
 
 [workspace.package]

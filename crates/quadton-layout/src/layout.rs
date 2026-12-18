@@ -2,6 +2,7 @@
 
 use quadton_css::LengthContext;
 use quadton_css::{evaluate_length, Style};
+use quadton_dom::NodeId;
 
 use crate::build::white_space_mode;
 use crate::{
@@ -133,6 +134,7 @@ struct InlinePiece {
     height: f64,
     rel_x: f64,
     is_space: bool,
+    anchor: Option<NodeId>,
 }
 
 struct InlineLineState {
@@ -677,6 +679,7 @@ impl Engine {
                 style: Style,
                 font: FontSpec,
                 allow_wrap: bool,
+                anchor: Option<NodeId>,
             },
             Space {
                 font: FontSpec,
@@ -691,6 +694,7 @@ impl Engine {
             style: &Style,
             font: &FontSpec,
             mode: &str,
+            anchor: Option<NodeId>,
         ) {
             let allow_wrap = mode != "nowrap" && mode != "pre";
             if mode == "pre" || mode == "pre-wrap" {
@@ -709,6 +713,7 @@ impl Engine {
                                     style: style.clone(),
                                     font: font.clone(),
                                     allow_wrap,
+                                    anchor,
                                 });
                             }
                             items.push(InlineItem::Space { font: font.clone() });
@@ -722,6 +727,7 @@ impl Engine {
                             style: style.clone(),
                             font: font.clone(),
                             allow_wrap,
+                            anchor,
                         });
                     }
                 }
@@ -736,6 +742,7 @@ impl Engine {
                             style: style.clone(),
                             font: font.clone(),
                             allow_wrap,
+                            anchor,
                         });
                     }
                     items.push(InlineItem::Space { font: font.clone() });
@@ -749,11 +756,12 @@ impl Engine {
                     style: style.clone(),
                     font: font.clone(),
                     allow_wrap,
+                    anchor,
                 });
             }
         }
 
-        fn flatten(engine: &Engine, ids: &[BoxId], items: &mut Vec<InlineItem>) {
+        fn flatten(engine: &Engine, ids: &[BoxId], anchor: Option<NodeId>, items: &mut Vec<InlineItem>) {
             for id in ids {
                 let node = &engine.boxes[*id];
                 match node.box_type {
@@ -762,21 +770,26 @@ impl Engine {
                         if !text.is_empty() {
                             let font = font_spec(&node.style);
                             let mode = white_space_mode(&node.style).to_string();
-                            push_text_items(items, &text, &node.style, &font, &mode);
+                            push_text_items(items, &text, &node.style, &font, &mode, anchor);
                         }
                     }
                     BoxType::Break => items.push(InlineItem::Break),
                     BoxType::Atomic => items.push(InlineItem::Atomic(*id)),
                     BoxType::Inline | BoxType::Block => {
+                        let child_anchor = if node.tag == "a" {
+                            node.element.or(anchor)
+                        } else {
+                            anchor
+                        };
                         let children = node.children.clone();
-                        flatten(engine, &children, items);
+                        flatten(engine, &children, child_anchor, items);
                     }
                 }
             }
         }
 
         let mut items = Vec::new();
-        flatten(self, run, &mut items);
+        flatten(self, run, None, &mut items);
 
         let mut state = InlineLineState {
             pieces: Vec::new(),
@@ -875,6 +888,7 @@ impl Engine {
                         height: outer_h,
                         rel_x,
                         is_space: false,
+                        anchor: None,
                     });
                     state.pen_x += preview_w + reserve;
                 }
@@ -883,6 +897,7 @@ impl Engine {
                     style,
                     font,
                     allow_wrap,
+                    anchor,
                 } => {
                     let lh = line_height_px(&style, &font);
                     let mut remaining = text.as_str();
@@ -946,6 +961,7 @@ impl Engine {
                                 height: font.size * 1.1,
                                 rel_x: state.pen_x,
                                 is_space: false,
+                                anchor,
                             });
                             state.pen_x += font.measure(head);
                             state.line_text_height = state.line_text_height.max(lh);
@@ -976,6 +992,7 @@ impl Engine {
                             height: font.size * 1.1,
                             rel_x: state.pen_x,
                             is_space: false,
+                            anchor,
                         });
                         state.pen_x += w;
                         state.line_text_height = state.line_text_height.max(lh);
@@ -1071,6 +1088,7 @@ impl Engine {
                     font: piece.font.clone(),
                     underline,
                     line_through,
+                    anchor: piece.anchor,
                 });
             }
         }

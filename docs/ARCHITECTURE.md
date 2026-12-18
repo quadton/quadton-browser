@@ -11,29 +11,60 @@ api/proxy.rs      Vercel Rust serverless proxy (milestone 1; v1 used api/proxy.j
 ```
 
 
-## Rust engine rewrite (milestone 2)
+## Rust engine rewrite (milestone 3)
 
-`rewrite/rust-engine` adds the Rust engine crates while the TypeScript shell and demo UI stay in
-`packages/app`. Production stays on the v1 TypeScript engine until the cutover milestone; see
-[docs/PLAN.md](PLAN.md).
+`rewrite/rust-engine` adds the Rust engine crates and the Tauri 2 desktop shell. The TypeScript desktop UI
+is UI only and calls Rust commands through Tauri IPC. Production stays on the v1 TypeScript engine until
+the cutover milestone; see [docs/PLAN.md](PLAN.md).
 
 ```
-crates/quadton-html      streaming HTML parser and entities
-crates/quadton-dom       document tree and DOM operations
-crates/quadton-css       tokens, parser, selectors, cascade and computed styles
-crates/quadton-text      embedded bitmap font metrics and glyph masks (ASCII 32-126)
-crates/quadton-layout    box tree, block/inline/flex/table and positioned layout
-crates/quadton-paint     layout -> paint command list
-crates/quadton-render    software RGBA8 rasterizer (AA rounded rects, gradients, glyphs, opacity, clips)
-crates/quadton-wasm      C ABI WebAssembly module (cdylib), no wasm-bindgen CLI
-crates/quadton-privacy   proxy URL/IP/header/content-type policy and blocklist
-crates/quadton-net       Rust fetch proxy and rate limits
-crates/quadton-contracts generated TypeScript contract types
-api/proxy.rs             Vercel Rust serverless proxy
-packages/app/src/wasm    demo controller, Web Worker wasm host and offline samples
+crates/quadton-html          streaming HTML parser and entities
+crates/quadton-dom           document tree and DOM operations
+crates/quadton-css           tokens, parser, selectors, cascade and computed styles
+crates/quadton-text          embedded bitmap font metrics and glyph masks (ASCII 32-126)
+crates/quadton-layout        box tree, block/inline/flex/table and positioned layout
+crates/quadton-paint         layout -> paint command list
+crates/quadton-render        software RGBA8 rasterizer (AA rounded rects, gradients, glyphs, opacity, clips)
+crates/quadton-engine        shared render pipeline: title, link boxes, find matches and highlights
+crates/quadton-wasm          C ABI WebAssembly module (cdylib) wrapping quadton-engine
+crates/quadton-privacy       proxy URL/IP/header/content-type policy and blocklist
+crates/quadton-net           Rust fetch client and fetch proxy core
+crates/quadton-store         SQLite local store (rusqlite bundled): settings, history, bookmarks
+crates/quadton-desktop-core  Tauri-independent desktop browser core (load, CSS, render, scroll, find, store)
+crates/quadton-contracts     generated TypeScript contract types
+src-tauri/                   Tauri 2 host crate (quadton-desktop), commands, window config and icons
+api/proxy.rs                 Vercel Rust serverless proxy
+packages/app/desktop.html    desktop shell entry loaded by the Tauri window
+packages/app/src/desktop    UI-only TypeScript shell (tabs, omnibox, panels, themes, bridge, icons)
+packages/app/src/wasm       demo controller, Web Worker wasm host and offline samples
 packages/app/wasm-demo.html  public demo page at /wasm-demo.html
 packages/app/public/wasm/quadton_engine.wasm  committed prebuilt module served with the demo
 ```
+
+Desktop flow:
+
+```
+desktop.html + src/desktop/* (UI only)
+        │  Tauri IPC invoke (bridge.ts)
+        ▼
+src-tauri commands (desktop_load_page, desktop_frame, desktop_find, desktop_scroll_page,
+                   desktop_* history/bookmarks/settings)
+        │
+        ▼
+quadton-desktop-core
+  ├─ quadton-privacy validate_target_url + quadton-net ReqwestFetcher (redirects re-validated)
+  ├─ linked CSS extraction (max 8) through the same Rust fetcher
+  ├─ quadton-engine render_document (native HTML/CSS/layout/paint/rasterize)
+  ├─ per-tab page cache (resolution, scroll, find, raw RGBA frame)
+  └─ quadton-store (SQLite in OS app data dir; private tabs skip history and bookmarks)
+```
+
+The UI receives raw RGBA frames for `desktop_frame` and paints them on a canvas in the Tauri webview.
+Address-bar input is normalised in TypeScript; web URLs go to Rust for validation and fetching. History,
+bookmarks and settings are read and changed in SQLite through Rust commands. The window uses a CSP with
+`default-src 'self'`, no `unsafe-eval`, and `connect-src ipc: http://ipc.localhost` only. The Tauri crate is
+compiled in the CI `desktop` job after installing WebKitGTK/GTK libraries; the pure crates are tested
+without a display.
 
 WASM demo flow: `demo.ts` fetches live pages and linked stylesheets only through `proxyFetch` /
 `fetchTextResource` (`/api/proxy`), or picks an offline sample. It sends HTML, combined CSS, viewport size
@@ -44,7 +75,7 @@ wheel and keyboard scrolling re-render at the new `scroll_y`. The worker uses on
 asset fetches. CSP adds `'wasm-unsafe-eval'` in `script-src` and `worker-src 'self'`; the SPA rewrite in
 `vercel.json` excludes `wasm-demo.html` and `/wasm/`.
 
-Page scripts are not part of milestone 2. Milestone 4 embeds QuickJS via `rquickjs` (native and WASM) with
+Page scripts are not part of milestone 3. Milestone 4 embeds QuickJS via `rquickjs` (native and WASM) with
 DOM bindings, events, timers, proxy-only fetch, dirty relayout/repaint, sandbox limits and a timeout/kill
 watchdog, as described in [docs/PLAN.md](PLAN.md).
 
@@ -125,7 +156,7 @@ Upstream request headers are fixed by `buildRequestHeaders()`: Quadton user agen
 
 - Engine: `tsc -p packages/engine/tsconfig.build.json` to `packages/engine/dist` (ES2022 modules, declarations, source maps).
 - App: Vite 5 with `@quadton/engine` aliased to the engine source so the engine is tree-shaken into the app bundle. Output: one JS file, one CSS file, `index.html`, brand assets and the web manifest.
-- The app has no runtime dependency other than the engine; the engine has none.
+- The legacy web shell entry has no runtime dependency other than the engine; the engine has none. The desktop shell entry (`desktop.html`) adds `@tauri-apps/api` for typed IPC calls to the Rust backend, and is bundled as a separate Vite input.
 
 ## Browser support
 
