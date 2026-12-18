@@ -6,6 +6,7 @@ import type {
   AppInfo,
   AppSettings,
   BookmarkEntry,
+  ExtensionFetchResult,
   FindArgs,
   HistoryEntry,
   LoadPageArgs,
@@ -77,6 +78,14 @@ export const bridge = {
 
   insertText(tabId: string, text: string): Promise<PageInfo> {
     return call<PageInfo>('desktop_input_text', { tabId, text });
+  },
+
+  setExtensionCss(css: string): Promise<PageInfo[]> {
+    return call<PageInfo[]>('desktop_set_extension_css', { css });
+  },
+
+  extensionFetch(url: string): Promise<ExtensionFetchResult> {
+    return call<ExtensionFetchResult>('desktop_extension_fetch', { url });
   },
 
   getFrame,

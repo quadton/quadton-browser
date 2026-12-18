@@ -31,12 +31,13 @@ crates/quadton-wasm          C ABI WebAssembly module (cdylib) wrapping quadton-
 crates/quadton-privacy       proxy URL/IP/header/content-type policy and blocklist
 crates/quadton-net           Rust fetch client and fetch proxy core
 crates/quadton-store         SQLite local store (rusqlite bundled): settings, history, bookmarks
-crates/quadton-desktop-core  Tauri-independent desktop browser core (load, CSS, render, scroll, find, store)
+crates/quadton-desktop-core  Tauri-independent desktop browser core (load, CSS, render, scroll, find, store, extension CSS/fetch)
 crates/quadton-contracts     generated TypeScript contract types
 src-tauri/                   Tauri 2 host crate (quadton-desktop), commands, window config and icons
 api/proxy.rs                 Vercel Rust serverless proxy
 packages/app/desktop.html    desktop shell entry loaded by the Tauri window
 packages/app/src/desktop    UI-only TypeScript shell (tabs, omnibox, panels, themes, bridge, icons)
+packages/app/src/extensions TypeScript extension API, manifest/policy, host, worker sandbox and sample extension
 packages/app/src/wasm       demo controller, Web Worker wasm host and offline samples
 packages/app/wasm-demo.html  public demo page at /wasm-demo.html
 packages/app/public/wasm/quadton_engine.wasm  committed prebuilt module served with the demo
@@ -50,6 +51,7 @@ desktop.html + src/desktop/* (UI only)
         ▼
 src-tauri commands (desktop_load_page, desktop_frame, desktop_find, desktop_scroll_page,
                    desktop_pump_page, desktop_click_page, desktop_input_text,
+                   desktop_set_extension_css, desktop_extension_fetch,
                    desktop_* history/bookmarks/settings)
         │
         ▼
@@ -58,6 +60,7 @@ quadton-desktop-core
   ├─ linked CSS extraction (max 8) through the same Rust fetcher
   ├─ quadton-engine render_document (native HTML/CSS/layout/paint/rasterize)
   ├─ quadton-scripts QuickJS session per tab (DOM, events, timers, public fetch through quadton-net)
+  ├─ extension CSS merged into render/click/find; extension_fetch uses privacy checks + quadton-net
   ├─ per-tab page cache (resolution, scroll, find, raw RGBA frame)
   └─ quadton-store (SQLite in OS app data dir; private tabs skip history and bookmarks)
 ```
@@ -65,7 +68,8 @@ quadton-desktop-core
 The UI receives raw RGBA frames for `desktop_frame` and paints them on a canvas in the Tauri webview.
 Address-bar input is normalised in TypeScript; web URLs go to Rust for validation and fetching. History,
 bookmarks and settings are read and changed in SQLite through Rust commands. The window uses a CSP with
-`default-src 'self'`, no `unsafe-eval`, and `connect-src ipc: http://ipc.localhost` only. The Tauri crate is
+`default-src 'self'`, no `unsafe-eval`, `connect-src ipc: http://ipc.localhost` only and
+`worker-src 'self'` for the extension sandbox. The Tauri crate is
 compiled in the CI `desktop` job after installing WebKitGTK/GTK libraries; the pure crates are tested
 without a display.
 
@@ -84,6 +88,22 @@ kept for simple pages. The worker uses only same-origin module and asset fetches
 Milestone 4 embeds QuickJS via `rquickjs` (native and WASM) in `quadton-scripts` with DOM bindings, events,
 timers, proxy-only fetch/XHR, dirty relayout/repaint, sandbox limits and a timeout/kill watchdog. The module
 imports only the QuickJS wall clock (`env.__rquickjs_host_now_us`). Details are in [docs/PLAN.md](PLAN.md).
+
+## Extensions (milestone 5)
+
+Extensions stay TypeScript. `packages/app/src/extensions/` holds the manifest types/validator, author API,
+permission and CSS/storage policy, `ExtensionHost` and `extension-worker.ts`; Vite compiles each extension
+module into a JS ES module chunk. `ExtensionHost` creates one module Web Worker per extension and enforces
+permissions, storage limits, CSS sanitization and network policy on the main thread as well as in the worker.
+The worker removes direct network, storage and worker globals before extension code loads; extension code
+only sees the `QuadtonExtensionApi` object (`commands`, `contentStyles`, `storage`, `network`, `tabs`).
+`network.fetch` sends an RPC to the host, so the web app routes it through `/api/proxy` and the desktop shell
+through `desktop_extension_fetch` (Rust privacy checks + `quadton-net`). CSS from `contentStyles` is
+sanitized and passed to `PageView.setExtensionCss` (web) or `desktop_set_extension_css` (desktop), which
+merges it into engine rendering and repaints open pages. The sample "Reading Tint" extension uses a toolbar
+command, injected CSS and storage; its enabled state persists in localStorage in the web app and in memory
+for the session in the desktop UI. Extension workers use dynamic `import()` instead of `eval`, so they run
+under the web CSP (`worker-src 'self'`, no `unsafe-eval`) and the Tauri CSP (`worker-src 'self'`).
 
 ## Engine (`packages/engine`)
 

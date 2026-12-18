@@ -18,7 +18,10 @@ import {
 } from './lib/url';
 import { parseBlocklist, matchBlocklist } from './lib/blocklist';
 import { proxyFetch } from './lib/network';
-import { makeId } from './lib/storage';
+import { makeId, readJson, writeJson } from './lib/storage';
+import { ExtensionHost, type ExtensionWorkerLike } from './extensions/extension-host';
+import { SAMPLE_EXTENSION_MANIFEST } from './extensions/sample/manifest';
+import type { ExtensionPackage } from './extensions/types';
 
 interface Tab {
   id: string;
@@ -92,6 +95,7 @@ const SHELL = `
         <div class="suggestions" id="suggestions" role="listbox" aria-label="Address suggestions" hidden></div>
       </div>
       <div class="tool-btns">
+        <div class="ext-commands" id="extCommands" role="group" aria-label="Extension commands" hidden></div>
         <button class="icon-btn" data-cmd="palette" title="Command palette (Ctrl+K)" aria-label="Command palette">${svgIcon('command')}</button>
         <button class="icon-btn" data-cmd="downloads" title="Downloads (Ctrl+J)" aria-label="Downloads">${svgIcon('download')}</button>
         <button class="icon-btn" id="menuBtn" data-cmd="menu" title="Menu" aria-label="Menu">${svgIcon('menu')}</button>
@@ -127,6 +131,11 @@ const SHELL = `
   <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
 `;
 
+function extensionIcon(name?: string): IconName {
+  const allowed: IconName[] = ['sun', 'moon', 'shield', 'star', 'clock', 'reader', 'search', 'grid', 'info', 'bookmark', 'globe', 'command'];
+  return allowed.includes(name as IconName) ? (name as IconName) : 'grid';
+}
+
 export class BrowserApp implements PageViewHost {
   store = new Store();
   root: HTMLElement;
@@ -159,6 +168,8 @@ export class BrowserApp implements PageViewHost {
   private paletteInput!: HTMLInputElement;
   private paletteList!: HTMLElement;
   private toastEl!: HTMLElement;
+  private extCommandsEl!: HTMLElement;
+  private extensionHost!: ExtensionHost;
   private toastTimer: number | null = null;
 
   private suggestions: Suggestion[] = [];
@@ -174,6 +185,7 @@ export class BrowserApp implements PageViewHost {
     this.bindElements();
     this.bindEvents();
     this.applyTheme();
+    this.initExtensions();
     this.newTab(internalUrl('newtab'), { isPrivate: false, activate: true });
     if (!this.store.state.onboarded) this.showLanding();
     window.addEventListener('beforeunload', () => this.store.persist(true));
@@ -214,6 +226,7 @@ export class BrowserApp implements PageViewHost {
     this.paletteInput = q<HTMLInputElement>('paletteInput');
     this.paletteList = q('paletteList');
     this.toastEl = q('toast');
+    this.extCommandsEl = q('extCommands');
   }
 
   private bindEvents(): void {
@@ -326,6 +339,11 @@ export class BrowserApp implements PageViewHost {
     return this.currentTheme;
   }
 
+  extensionCss(): string[] {
+    const css = this.extensionHost?.injectedCss() ?? '';
+    return css ? [css] : [];
+  }
+
   isPrivate(view?: PageView): boolean {
     if (view) return this.tabs.find((t) => t.view === view)?.isPrivate ?? false;
     return this.activeTab()?.isPrivate ?? false;
@@ -399,6 +417,69 @@ export class BrowserApp implements PageViewHost {
 
   private lastRealTimings: import('@quadton/engine').RenderTimings | null = null;
   private lastRealPage: { title: string; nodes: number } | null = null;
+
+  // -------------------------------------------------------------------------
+  // Extensions
+  // -------------------------------------------------------------------------
+
+  private initExtensions(): void {
+    const packages: ExtensionPackage[] = [{ manifest: SAMPLE_EXTENSION_MANIFEST, moduleKey: 'sample.reading-tint' }];
+    this.extensionHost = new ExtensionHost({
+      createWorker: () =>
+        new Worker(new URL('./extensions/extension-worker.ts', import.meta.url), { type: 'module' }) as unknown as ExtensionWorkerLike,
+      storage: {
+        read: (extensionId, key) => {
+          const all = readJson<Record<string, unknown>>(`quadton.extension.${extensionId}`, {});
+          return all[key];
+        },
+        write: (extensionId, key, value) => {
+          const storageKey = `quadton.extension.${extensionId}`;
+          const all = readJson<Record<string, unknown>>(storageKey, {});
+          all[key] = value;
+          return writeJson(storageKey, all);
+        },
+      },
+      fetchPublic: (url) => proxyFetch(url),
+      getActiveTab: () => {
+        const tab = this.activeTab();
+        if (!tab) return null;
+        const s = tab.view.status;
+        return { url: s.url || tab.entries[tab.index].url, title: s.title || '', isPrivate: tab.isPrivate };
+      },
+      onChanged: () => this.applyExtensionState(),
+      onNotice: (message) => this.toast(message),
+    });
+    void this.extensionHost.loadAll(packages);
+  }
+
+  private applyExtensionState(): void {
+    const css = this.extensionHost.injectedCss();
+    const extra = css ? [css] : [];
+    for (const tab of this.tabs) tab.view.setExtensionCss(extra);
+    this.renderExtensionCommands();
+  }
+
+  private renderExtensionCommands(): void {
+    if (!this.extCommandsEl) return;
+    clear(this.extCommandsEl);
+    const entries = this.extensionHost.commands();
+    for (const entry of entries) {
+      const icon = extensionIcon(entry.icon);
+      const btn = h('button', {
+        class: `icon-btn ext-command-btn${entry.active ? ' on' : ''}`,
+        type: 'button',
+        'aria-pressed': entry.active ? 'true' : 'false',
+        'aria-label': `${entry.title} (${entry.extensionName})`,
+        title: `${entry.title} \u00b7 ${entry.extensionName}`,
+        disabled: entry.ready ? undefined : true,
+        dataset: { extensionId: entry.extensionId, commandId: entry.commandId },
+        html: svgIcon(icon, 17),
+        onClick: () => this.extensionHost.runCommand(entry.extensionId, entry.commandId),
+      });
+      this.extCommandsEl.appendChild(btn);
+    }
+    this.extCommandsEl.hidden = entries.length === 0;
+  }
 
   private newTabHost(tab: Tab): { store: Store; theme(): 'light' | 'dark'; search(text: string): void; navigate(url: string): void } {
     return {
@@ -988,6 +1069,15 @@ export class BrowserApp implements PageViewHost {
       { label: 'Theme: Dark', icon: 'moon', checked: theme === 'dark', run: () => this.handleAction('theme:dark') },
       { label: 'Theme: System', icon: 'monitor', checked: theme === 'system', run: () => this.handleAction('theme:system') },
       { sep: true },
+      ...this.extensionHost.commands().map((entry) => ({
+        label: entry.title,
+        icon: extensionIcon(entry.icon),
+        checked: entry.active,
+        hint: entry.extensionName,
+        disabled: !entry.ready,
+        run: () => this.extensionHost.runCommand(entry.extensionId, entry.commandId),
+      })),
+      ...(this.extensionHost.commands().length > 0 ? [{ sep: true } as PopoverItem] : []),
       { label: 'Privacy report', icon: 'shield', run: () => this.navigate('quadton://privacy') },
       { label: 'Gallery', icon: 'grid', run: () => this.navigate('quadton://gallery') },
       { label: 'Settings', icon: 'gear', run: () => this.navigate('quadton://settings') },
@@ -1106,7 +1196,19 @@ export class BrowserApp implements PageViewHost {
       if (items.length >= 28) break;
       if (!ql || c.label.toLowerCase().includes(ql)) items.push(c);
     }
-    return items.slice(0, 24);
+    for (const entry of this.extensionHost.commands()) {
+      if (items.length >= 32) break;
+      if (!ql || entry.title.toLowerCase().includes(ql) || entry.extensionName.toLowerCase().includes(ql)) {
+        items.push({
+          label: entry.title,
+          sub: `${entry.extensionName} extension`,
+          icon: extensionIcon(entry.icon),
+          group: 'Extensions',
+          run: () => this.extensionHost.runCommand(entry.extensionId, entry.commandId),
+        });
+      }
+    }
+    return items.slice(0, 28);
   }
 
   private paletteReturnFocus: HTMLElement | null = null;

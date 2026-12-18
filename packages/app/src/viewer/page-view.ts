@@ -76,6 +76,8 @@ export interface PageViewHost {
   onNewTab(url: string): void;
   onDownload(entry: DownloadEntry, blob: Blob): void;
   onLoaded(view: PageView): void;
+  /** Extra CSS from enabled extensions, applied after page stylesheets. */
+  extensionCss(): string[];
 }
 
 type RenderInfo =
@@ -120,6 +122,7 @@ export class PageView {
   private layout: LayoutResult | null = null;
   private renderInfo: RenderInfo | null = null;
   private baseUrl = '';
+  private extensionCss: string[] = [];
   private originalHtml = '';
   private originalTitle = '';
   private readerArticle: ReaderArticle | null = null;
@@ -148,6 +151,7 @@ export class PageView {
   constructor(host: PageViewHost, wrapper: HTMLElement) {
     this.host = host;
     this.wrapper = wrapper;
+    this.extensionCss = host.extensionCss();
     wrapper.classList.add('view-pane');
     wrapper.innerHTML = '';
     this.canvas = document.createElement('canvas');
@@ -390,6 +394,7 @@ export class PageView {
         prefersColorScheme: this.host.theme(),
         measureText: measureTextCanvas,
         baseUrl: finalUrl,
+        extraCss: this.extensionCss,
       });
       this.session = session;
       let rawHtml = '';
@@ -548,6 +553,7 @@ export class PageView {
       prefersColorScheme: this.host.theme(),
       measureText: measureTextCanvas,
       baseUrl,
+      extraCss: this.extensionCss,
     });
     session.push(html);
     session.finish();
@@ -1089,6 +1095,17 @@ export class PageView {
   // -------------------------------------------------------------------------
   // Theme and reader mode
   // -------------------------------------------------------------------------
+
+  /** Apply new extension CSS to this view and repaint without reparsing HTML. */
+  setExtensionCss(css: string[]): void {
+    const next = [...css];
+    if (this.destroyed) return;
+    this.extensionCss = next;
+    if (this.session) {
+      this.session.options.extraCss = next;
+      this.renderNow();
+    }
+  }
 
   refreshTheme(): void {
     const info = this.renderInfo;

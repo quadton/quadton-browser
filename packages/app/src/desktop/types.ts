@@ -86,3 +86,9 @@ export interface FindArgs {
   width: number;
   height: number;
 }
+
+export interface ExtensionFetchResult {
+  status: number;
+  contentType: string;
+  body: string;
+}

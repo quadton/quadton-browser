@@ -9,17 +9,18 @@ This roadmap is honest about what v1 alpha is and keeps future work in small, te
 
 1. **Milestone 1 — Rust core + proxy (done, `0de7653`).** HTML/DOM/CSS/privacy/net crates, Rust Vercel proxy,
    generated TypeScript contracts, v1 parity fixtures.
-2. **Milestone 2 — Pixels + WASM (current).** Bitmap font, layout, paint command list, software RGBA
+2. **Milestone 2 — Pixels + WASM (done, `d778c66`).** Bitmap font, layout, paint command list, software RGBA
    rasterizer and the WASM C ABI; prebuilt `quadton_engine.wasm` driven by a Web Worker; `/wasm-demo.html`
    renders offline samples and live pages through the proxy; wasm32 build and Node smoke check in CI.
-3. **Milestone 3 — Desktop shell + engine cutover.** Desktop host, switch the app to the Rust pipeline,
-   close remaining layout/CSS parity gaps.
-4. **Milestone 4 — QuickJS page scripts.** Page JavaScript is in scope: QuickJS through `rquickjs`, built
-   natively and to WASM so desktop and the web demo share it. DOM bindings, events, timers, `fetch` only
-   through the privacy proxy, DOM changes trigger relayout/repaint, sandbox limits, and a timeout/kill
-   watchdog for runaway scripts.
-5. **Milestone 5 — Extensions + polish.** Extensions stay TypeScript and compile to QuickJS scripts/bytecode
-   for the same sandboxed host; explicit permission APIs through Rust; shell polish.
+3. **Milestone 3 — Desktop shell + engine cutover (done, `75e2d703`).** Tauri 2 desktop shell, Rust
+   networking/privacy, SQLite store, and the shared `quadton-engine` pipeline wrapped by `quadton-wasm`.
+4. **Milestone 4 — QuickJS page scripts (done, `467ae5e`).** QuickJS through `rquickjs`, built natively and
+   to WASM so desktop and the web demo share it. DOM bindings, events, timers, `fetch` only through the
+   privacy layer, DOM changes trigger relayout/repaint, sandbox limits, and a timeout/kill watchdog.
+5. **Milestone 5 — Extensions (current).** TypeScript extension API and loader, Web Worker sandbox with
+   explicit permissions, sample "Reading Tint" extension (toolbar command + injected CSS) working in the web
+   app, desktop Rust wiring for extension CSS and privacy-checked fetch. Extensions stay TypeScript and have
+   no direct network or OS access; if moved onto QuickJS later, TypeScript compiles to JS first.
 6. **Milestone 6 — v3 cutover + release prep.** Cut production over to Rust after v3 script support is
    finished, build desktop installers (Windows, macOS, Linux), write release notes, and prepare the GitHub
    release with installers, notes and the web demo link. Do **not** publish the release until Bunny

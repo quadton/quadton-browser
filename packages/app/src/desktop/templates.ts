@@ -86,6 +86,7 @@ export function shellHtml(): string {
           <button type="button" id="dt-bookmark-btn" class="dt-icon-btn dt-star" data-action="toggle-bookmark" title="Bookmark (Ctrl+D)" aria-label="Bookmark this page">${icons.star}</button>
         </form>
         <div class="dt-toolbar-actions">
+          <div id="dt-ext-commands" class="dt-ext-commands" role="group" aria-label="Extension commands" hidden></div>
           <button type="button" class="dt-icon-btn" data-action="open-find" title="Find in page (Ctrl+F)" aria-label="Find in page">${icons.find}</button>
           <span class="dt-toolbar-sep"></span>
           <button type="button" class="dt-icon-btn" data-action="open-panel" data-panel="history" title="History (Ctrl+H)" aria-label="History">${icons.history}</button>

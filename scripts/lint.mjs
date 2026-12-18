@@ -98,6 +98,12 @@ const FETCH_ALLOWED = new Set([
   'packages/app/src/viewer/page-view.ts',
   'packages/app/src/wasm/worker.ts', // same-origin fetch of /wasm/quadton_engine.wasm
 ]);
+// The extension API and worker declare a `fetch` method and block dangerous
+// globals by name; they never call the browser's direct fetch API.
+const EXTENSION_SANDBOX_FILES = new Set([
+  'packages/app/src/extensions/api.ts',
+  'packages/app/src/extensions/extension-worker.ts',
+]);
 for (const file of appSrc) {
   const src = stripComments(fs.readFileSync(file, 'utf8'));
   const iframeUse = /<iframe\b|createElement\(\s*['"]iframe['"]\s*\)|['"]iframe['"]\s*:/i.exec(src);
@@ -105,11 +111,13 @@ for (const file of appSrc) {
     report(file, lineOf(src, iframeUse.index), 'no-iframe', 'the app must not use iframes');
   }
   const m = /\bfetch\s*\(/.exec(src);
-  if (m && !FETCH_ALLOWED.has(rel(file))) {
+  if (m && !FETCH_ALLOWED.has(rel(file)) && !EXTENSION_SANDBOX_FILES.has(rel(file))) {
     report(file, lineOf(src, m.index), 'proxy-only', 'network calls belong in lib/network.ts, the viewer image loader or the wasm worker module fetch');
   }
   if (/\bWebSocket\b|\bEventSource\b|\bsendBeacon\b/.test(src)) {
-    report(file, 1, 'no-telemetry', 'websockets, event streams and beacons are not allowed');
+    if (!EXTENSION_SANDBOX_FILES.has(rel(file))) {
+      report(file, 1, 'no-telemetry', 'websockets, event streams and beacons are not allowed');
+    }
   }
   const analytics = /\b(google-analytics|googletagmanager|mixpanel|posthog|amplitude|segment\.io|sentry\.io|fullstory|hotjar|datadog)\b/i.exec(src);
   if (analytics) {
@@ -173,6 +181,16 @@ const REQUIRED = [
   'packages/app/src/desktop/main.ts',
   'packages/app/src/desktop/bridge.ts',
   'packages/app/src/desktop/desktop.css',
+  'packages/app/src/extensions/types.ts',
+  'packages/app/src/extensions/api.ts',
+  'packages/app/src/extensions/manifest.ts',
+  'packages/app/src/extensions/policy.ts',
+  'packages/app/src/extensions/extension-host.ts',
+  'packages/app/src/extensions/extension-worker.ts',
+  'packages/app/src/extensions/sample/manifest.ts',
+  'packages/app/src/extensions/sample/extension.ts',
+  'packages/app/test/extensions.test.ts',
+  'packages/app/vitest.config.ts',
   'crates/quadton-engine/src/lib.rs',
   'crates/quadton-scripts/src/lib.rs',
   'crates/quadton-scripts/src/bootstrap.js',

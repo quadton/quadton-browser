@@ -23,6 +23,8 @@ import type {
   ThemeMode,
 } from './types';
 import { escapeHtml, hostOf, internalPath, isHttpUrl, normalizeInput } from '../lib/url';
+import { ExtensionHost, type ExtensionWorkerLike } from '../extensions/extension-host';
+import { SAMPLE_EXTENSION_MANIFEST } from '../extensions/sample/manifest';
 
 const NEW_TAB_URL = 'quadton://newtab';
 
@@ -91,6 +93,7 @@ const errorEl = byId<HTMLDivElement>('dt-error');
 const previewBannerEl = byId<HTMLDivElement>('dt-preview-banner');
 const privateBannerEl = byId<HTMLDivElement>('dt-private-banner');
 const scriptNoteEl = byId<HTMLDivElement>('dt-script-note');
+const extCommandsEl = byId<HTMLDivElement>('dt-ext-commands');
 const findBarEl = byId<HTMLDivElement>('dt-findbar');
 const findInput = byId<HTMLInputElement>('dt-find-input');
 const findCountEl = byId<HTMLSpanElement>('dt-find-count');
@@ -290,10 +293,93 @@ function renderFindBar(): void {
 function renderChrome(): void {
   renderTabs();
   renderToolbar();
+  renderExtensionCommands();
   renderViewport();
   renderFindBar();
   renderStatus();
   renderScriptNotice();
+}
+
+let extensionHost: ExtensionHost | null = null;
+let lastExtensionCss: string | null = null;
+const extensionStorage = new Map<string, unknown>();
+
+function renderExtensionCommands(): void {
+  extCommandsEl.innerHTML = '';
+  if (!extensionHost) {
+    extCommandsEl.hidden = true;
+    return;
+  }
+  const entries = extensionHost.commands();
+  for (const entry of entries) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `dt-icon-btn dt-ext-command-btn${entry.active ? ' on' : ''}`;
+    btn.dataset.extensionId = entry.extensionId;
+    btn.dataset.commandId = entry.commandId;
+    btn.setAttribute('aria-pressed', entry.active ? 'true' : 'false');
+    btn.setAttribute('aria-label', `${entry.title} (${entry.extensionName})`);
+    btn.title = `${entry.title} · ${entry.extensionName}`;
+    btn.disabled = !entry.ready;
+    btn.innerHTML = icons.sun;
+    btn.addEventListener('click', () => extensionHost?.runCommand(entry.extensionId, entry.commandId));
+    extCommandsEl.appendChild(btn);
+  }
+  extCommandsEl.hidden = entries.length === 0;
+}
+
+function applyExtensionState(): void {
+  renderExtensionCommands();
+  if (!extensionHost) return;
+  const css = extensionHost.injectedCss();
+  if (css === lastExtensionCss) return;
+  lastExtensionCss = css;
+  if (!state.runtime) return;
+  const tab = activeTab();
+  const pageRef = tab.page;
+  const token = tab.loadToken;
+  void bridge
+    .setExtensionCss(css)
+    .then((infos) => {
+      if (state.activeId !== tab.id || tab.page !== pageRef || tab.loadToken !== token) return;
+      const info = infos.find((candidate) => candidate.tabId === tab.id);
+      if (info && info.renderCount !== pageRef?.renderCount) {
+        tab.page = info;
+        renderStatus();
+        void paintTabFrame(tab);
+      }
+    })
+    .catch((err) => showToast(errorMessage(err)));
+}
+
+function initExtensions(): void {
+  extensionHost = new ExtensionHost({
+    createWorker: () =>
+      new Worker(new URL('../extensions/extension-worker.ts', import.meta.url), { type: 'module' }) as unknown as ExtensionWorkerLike,
+    storage: {
+      read: (extensionId, key) => extensionStorage.get(`${extensionId}:${key}`),
+      write: (extensionId, key, value) => {
+        extensionStorage.set(`${extensionId}:${key}`, value);
+        return true;
+      },
+    },
+    fetchPublic: async (url) => {
+      const result = await bridge.extensionFetch(url);
+      return {
+        status: result.status,
+        headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? result.contentType : null) },
+        text: async () => result.body,
+      } as unknown as Response;
+    },
+    getActiveTab: () => {
+      const tab = activeTab();
+      if (!tab.page) return null;
+      return { url: tab.page.url, title: tab.page.title, isPrivate: tab.privateTab };
+    },
+    onChanged: () => applyExtensionState(),
+    onNotice: (message) => showToast(message),
+  });
+  void extensionHost.loadAll([{ manifest: SAMPLE_EXTENSION_MANIFEST, moduleKey: 'sample.reading-tint' }]);
 }
 
 function renderPanel(): void {
@@ -1199,6 +1285,7 @@ darkQuery.addEventListener('change', () => {
 });
 
 window.addEventListener('beforeunload', () => {
+  extensionHost?.shutdown();
   if (findDebounce) window.clearTimeout(findDebounce);
   if (resizeTimer) window.clearTimeout(resizeTimer);
   if (pumpTimer) window.clearInterval(pumpTimer);
@@ -1234,6 +1321,7 @@ function start(): void {
   const first = makeTab(false);
   state.tabs.push(first);
   state.activeId = first.id;
+  initExtensions();
   renderChrome();
   syncAddressBar(true);
   if (!state.runtime) return;

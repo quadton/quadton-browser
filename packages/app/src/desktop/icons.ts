@@ -27,4 +27,5 @@ export const icons = {
   alert: svg('<path d="M12 4l9 16H3L12 4z"/><path d="M12 10v4"/><path d="M12 17.2v.1"/>'),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
   text: svg('<path d="M5 6h14"/><path d="M5 11h10"/><path d="M5 16h7"/>'),
+  sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>'),
 };

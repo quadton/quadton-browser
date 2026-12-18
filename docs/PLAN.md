@@ -27,11 +27,50 @@ frontend shell, UI and extensions stay TypeScript. Production stays on v1 until 
 | 1 | Rust core + proxy | Done (`0de7653`) | `quadton-html`, `quadton-dom`, `quadton-css`, `quadton-privacy`, `quadton-net`, `quadton-contracts`, `api/proxy.rs`, generated TS contracts, captured v1 parity fixtures, CI Rust job. |
 | 2 | Pixels + WASM | Done (`d778c66`) | `quadton-text`, `quadton-layout`, `quadton-paint`, `quadton-render`, `quadton-wasm`; prebuilt WASM artifact committed at `packages/app/public/wasm/quadton_engine.wasm` (rebuild with `npm run build:wasm`); Web Worker demo at `/wasm-demo.html` rendering offline samples and live pages fetched through `/api/proxy`; CSP `'wasm-unsafe-eval'`; Rust tests, WASM smoke check, CI. |
 | 3 | Desktop shell + engine cutover | Done (`75e2d703`) | Tauri 2 desktop shell (`src-tauri`, package `quadton-desktop`) with the TypeScript frontend as UI only (`packages/app/desktop.html`, `packages/app/src/desktop/*`); shared native render pipeline crate `quadton-engine`; SQLite store crate `quadton-store`; Tauri-independent `quadton-desktop-core`; desktop loads use Rust `quadton-net` + `quadton-privacy` validation only; tabs, omnibox, find, private mode, history, bookmarks, settings and brand themes; `quadton-wasm` now wraps `quadton-engine`. |
-| 4 | QuickJS page scripts | Current | Embed QuickJS via `rquickjs` for page JavaScript, built natively and to WASM so desktop and the web demo run the same script engine. See below. |
-| 5 | Extensions + polish | Planned | Extensions stay TypeScript; a compile step turns them into QuickJS-compatible scripts/bytecode that run on the same sandboxed QuickJS host as page scripts. Extension APIs (storage, tabs, content scripts) are exposed through Rust with explicit permissions. Shell polish, remaining privacy/UX parity work. |
+| 4 | QuickJS page scripts | Done (`467ae5e`) | Embed QuickJS via `rquickjs` for page JavaScript, built natively and to WASM so desktop and the web demo run the same script engine. See below. |
+| 5 | Extensions | Current | TypeScript extension manifest/API/loader and a sample extension (toolbar command + injected CSS) that runs in a Web Worker sandbox in the web app and desktop shell. Extension code has no direct network, storage or OS access; fetch goes through the shared privacy layer. |
 | 6 | v3 cutover + release prep | Planned | Cut production (`main` / Vercel) over to the Rust engine after the v3 script support work is finished and verified. Build desktop installers (Windows, macOS, Linux) in CI, write release notes, prepare the GitHub release on `quadton/quadton-browser` with installers, notes and the web demo link. Do **not** publish until Bunny says yes. |
 
-## Milestone 4 scope (current)
+## Milestone 5 scope (current)
+
+- **TypeScript extension API and loader** (`packages/app/src/extensions/`): strict manifest validation
+  (`manifest.ts`), author API types (`api.ts`), protocol and permission types (`types.ts`), privacy/CSS/storage
+  policy (`policy.ts`), and `ExtensionHost` (`extension-host.ts`) with one sandboxed Web Worker per extension.
+  Permissions are explicit: `commands`, `contentStyles`, `storage`, `network`, `tabs`. Every privileged call
+  is checked in the worker and again on the main thread. Manifests with undeclared commands, unknown
+  permissions, oversized fields or missing modules are rejected quietly.
+- **Web Worker sandbox** (`extension-worker.ts`): the worker has no DOM access and removes direct network,
+  storage and worker globals (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `importScripts`,
+  `indexedDB`, `caches`, `Worker`, `SharedWorker`, `BroadcastChannel`, `navigator`, `postMessage`, event
+  listeners, `close`) before extension code loads. Extension modules are compiled TypeScript ES modules and
+  loaded by dynamic `import()` without `eval`/`new Function`, so the web CSP needs no `unsafe-eval`.
+  Injected CSS is sanitized (no `@import`, `javascript:` or `expression`, 32 KB cap); storage keys/values are
+  bounded; command state is clamped. Network access requires the `network` permission and calls the host
+  adapter, which uses `/api/proxy` in the web app and the Rust privacy checks + `quadton-net` in the desktop
+  shell. Private/loopback hosts and non-http(s) schemes are rejected before any fetch.
+- **Sample extension** (`sample/manifest.ts`, `sample/extension.ts`): "Reading Tint"
+  (`sample.reading-tint`) adds a toolbar command (`toggle`) that injects warm CSS into engine-rendered pages
+  and remembers its state in extension storage. It appears as a toolbar button, in the app menu and in the
+  command palette; clicking it repaints the live canvas on/off, and the enabled state survives reload in the
+  web app. `PageView` accepts extension CSS through `setExtensionCss` for both live and static sessions.
+- **Desktop wiring**: `quadton-desktop-core` merges extension CSS into render, click hit-testing and find
+  layout for every loaded page and applies it to new pages; `set_extension_css` rerenders open pages.
+  `extension_fetch` validates with `quadton-privacy` and reads text responses through the Rust fetcher
+  (512 KB text cap). Tauri commands `desktop_set_extension_css` and `desktop_extension_fetch` back the
+  desktop shell, which runs the same `ExtensionHost` + sample extension and adds `worker-src 'self'` to CSP.
+  Desktop extension storage is in memory for this milestone (session only; no SQLite table yet).
+- **Checks**: `packages/app/test/extensions.test.ts` (9 tests covering manifest validation, sandbox policy,
+  permissions, CSS/storage caps, private URL blocking and sample activation); browser check of the built web
+  app (toolbar toggle changes gallery canvas background `#f5f5f7` -> `#fff4d6` and back, state persists after
+  reload) and a real worker probe (direct `fetch`/XHR/WebSocket/`importScripts` undefined; undeclared network
+  API rejected); `cargo test -p quadton-desktop-core` includes extension CSS/fetch test; `npm run check`.
+  The Tauri window cannot run in this container (no display/WebKitGTK), so desktop UI wiring is typechecked,
+  bundled and left for the CI desktop job to compile.
+- **Not in milestone 5**: extension store/browser UI, QuickJS execution of extensions (extensions run as
+  compiled JS in a Web Worker sandbox instead; if they move to QuickJS later, the TypeScript build step runs
+  first), installers and release publishing (milestone 6).
+
+## Milestone 4 scope (done, `467ae5e`)
 
 - `crates/quadton-scripts`: QuickJS page script host through `rquickjs` 0.15, built natively and to WASM so
   the desktop app and the web demo share one script engine. JS bootstrap wraps a small host API over the Rust
@@ -168,8 +207,9 @@ rest of the engine through explicit bindings.
 - WASM smoke checks confirming the built-in QuickJS engine initializes and a script runs to completion.
 - Security tests: blocked filesystem/network access, blocked private URL fetch, infinite loop killed inside
   the timeout, memory cap enforcement, no shell globals exposed.
-- Extension note: extensions remain TypeScript. Milestone 5 adds a build step that compiles extension
-  scripts to quickjs-compatible code/bytecode and runs them on this same host with explicit permissions.
+- Extension note: extensions remain TypeScript. Milestone 5 compiles extension modules to JS ES modules and
+  runs them in a sandboxed Web Worker with explicit permissions and proxy-only network access; if an extension
+  is later moved onto QuickJS, the TypeScript build step runs first.
 
 ## Milestone 6: final release preparation
 

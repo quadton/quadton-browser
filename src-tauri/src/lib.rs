@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use quadton_desktop_core::{AppInfo, DesktopCore, PageInfo};
+use quadton_desktop_core::{AppInfo, DesktopCore, ExtensionFetchResult, PageInfo};
 use quadton_net::ReqwestFetcher;
 use quadton_store::{BookmarkEntry, HistoryEntry, Settings, SettingsPatch, Store};
 use tauri::{Manager, State};
@@ -80,6 +80,20 @@ fn desktop_click_page(
 #[tauri::command]
 fn desktop_input_text(state: State<'_, AppState>, tab_id: String, text: String) -> Result<PageInfo, String> {
     state.core.insert_text_page(&tab_id, &text).map_err(error_message)
+}
+
+#[tauri::command]
+async fn desktop_extension_fetch(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<ExtensionFetchResult, String> {
+    let core = Arc::clone(&state.core);
+    core.extension_fetch(&url).await.map_err(error_message)
+}
+
+#[tauri::command]
+fn desktop_set_extension_css(state: State<'_, AppState>, css: String) -> Result<Vec<PageInfo>, String> {
+    state.core.set_extension_css(&css).map_err(error_message)
 }
 
 #[tauri::command]
@@ -164,6 +178,8 @@ pub fn run() {
             desktop_pump_page,
             desktop_click_page,
             desktop_input_text,
+            desktop_extension_fetch,
+            desktop_set_extension_css,
             desktop_frame,
             desktop_close_tab,
             desktop_history_list,

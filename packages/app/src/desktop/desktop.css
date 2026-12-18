@@ -1475,3 +1475,22 @@ button {
     display: none;
   }
 }
+
+.dt-ext-commands {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.dt-ext-commands[hidden] {
+  display: none;
+}
+
+.dt-ext-command-btn.on {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+:root[data-theme='dark'] .dt-ext-command-btn.on {
+  background: rgba(251, 208, 32, 0.14);
+}

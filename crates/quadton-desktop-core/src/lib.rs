@@ -97,6 +97,14 @@ pub struct AppInfo {
     pub storage: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionFetchResult {
+    pub status: u16,
+    pub content_type: String,
+    pub body: String,
+}
+
 struct LoadedPage {
     tab_id: String,
     url: String,
@@ -106,6 +114,7 @@ struct LoadedPage {
     script_errors: Vec<String>,
     script_stopped: Option<String>,
     css: String,
+    extension_css: String,
     private_tab: bool,
     width: u32,
     height: u32,
@@ -169,6 +178,16 @@ impl LoadedPage {
         dirty
     }
 
+    fn combined_css(&self) -> String {
+        if self.extension_css.trim().is_empty() {
+            self.css.clone()
+        } else if self.css.trim().is_empty() {
+            self.extension_css.clone()
+        } else {
+            format!("{}\n{}", self.css, self.extension_css)
+        }
+    }
+
     fn render(&mut self) -> Result<PageInfo, DesktopError> {
         self.width = self.width.clamp(1, MAX_DIMENSION);
         self.height = self.height.clamp(1, MAX_DIMENSION);
@@ -180,7 +199,7 @@ impl LoadedPage {
         };
         let query = self.find_query.trim().to_string();
         let options = RenderOptions {
-            extra_css: self.css.clone(),
+            extra_css: self.combined_css(),
             width: self.width,
             height: self.height,
             scroll_y: self.scroll_y,
@@ -238,6 +257,7 @@ impl LoadedPage {
 pub struct DesktopCore {
     store: Mutex<Store>,
     pages: Mutex<HashMap<String, LoadedPage>>,
+    extension_css: Mutex<String>,
     fetcher: Arc<dyn Fetcher>,
     limits: ProxyLimits,
 }
@@ -337,6 +357,7 @@ impl DesktopCore {
         Self {
             store: Mutex::new(store),
             pages: Mutex::new(HashMap::new()),
+            extension_css: Mutex::new(String::new()),
             fetcher,
             limits,
         }
@@ -352,6 +373,12 @@ impl DesktopCore {
         self.pages
             .lock()
             .map_err(|_| DesktopError::new("engine", "The page session is busy."))
+    }
+
+    fn lock_extension_css(&self) -> Result<MutexGuard<'_, String>, DesktopError> {
+        self.extension_css
+            .lock()
+            .map_err(|_| DesktopError::new("engine", "The extension styles are busy."))
     }
 
     pub fn app_info(&self) -> AppInfo {
@@ -511,6 +538,7 @@ impl DesktopCore {
         } else {
             (parse_html(&html), script_errors, None)
         };
+        let extension_css = self.lock_extension_css()?.clone();
         let mut page = LoadedPage {
             tab_id: tab_id.to_string(),
             title: LoadedPage::fallback_title(&final_url),
@@ -520,6 +548,7 @@ impl DesktopCore {
             script_errors,
             script_stopped,
             css,
+            extension_css,
             private_tab,
             width: width.clamp(1, MAX_DIMENSION),
             height: height.clamp(1, MAX_DIMENSION),
@@ -546,6 +575,75 @@ impl DesktopCore {
         }
         self.lock_pages()?.insert(tab_id.to_string(), page);
         Ok(info)
+    }
+
+    /// Replace the CSS injected by enabled extensions on every loaded page.
+    pub fn set_extension_css(&self, css: &str) -> Result<Vec<PageInfo>, DesktopError> {
+        if css.len() > 64 * 1024 {
+            return Err(DesktopError::new("bad_request", "Extension CSS is too large."));
+        }
+        let mut infos = Vec::new();
+        {
+            let mut guard = self.lock_extension_css()?;
+            if *guard == css {
+                let pages = self.lock_pages()?;
+                return Ok(pages.values().map(LoadedPage::info).collect());
+            }
+            *guard = css.to_string();
+        }
+        let mut pages = self.lock_pages()?;
+        for page in pages.values_mut() {
+            page.extension_css = css.to_string();
+            infos.push(page.render()?);
+        }
+        Ok(infos)
+    }
+
+    /// Fetch a text response for an extension through the same privacy checks
+    /// and Rust fetcher that page loads use.
+    pub async fn extension_fetch(&self, url: &str) -> Result<ExtensionFetchResult, DesktopError> {
+        let check = validate_target_url(Some(url), &self.limits)
+            .map_err(|code| DesktopError::new(code.as_str(), error_message(code)))?;
+        match self.fetcher.fetch(check.href.clone(), self.limits).await {
+            FetchOutcome::Ok {
+                status,
+                content_type,
+                body,
+                ..
+            } => {
+                if status >= 400 {
+                    return Err(DesktopError::new(
+                        "upstream_error",
+                        format!("The site returned HTTP {status}."),
+                    ));
+                }
+                if body.len() > 512 * 1024 {
+                    return Err(DesktopError::new(
+                        "too_large",
+                        "The response is larger than the extension fetch limit.",
+                    ));
+                }
+                let lower = content_type.to_ascii_lowercase();
+                let textual = lower.contains("text/")
+                    || lower.contains("json")
+                    || lower.contains("xml")
+                    || lower.contains("javascript")
+                    || lower.contains("ecmascript")
+                    || lower.is_empty();
+                if !textual {
+                    return Err(DesktopError::new(
+                        "unsupported_type",
+                        "Extensions can only read text responses.",
+                    ));
+                }
+                Ok(ExtensionFetchResult {
+                    status,
+                    content_type,
+                    body: String::from_utf8_lossy(&body).into_owned(),
+                })
+            }
+            FetchOutcome::Fail { code, message } => Err(DesktopError::new(code.as_str(), message)),
+        }
     }
 
     pub fn scroll_page(
@@ -585,7 +683,8 @@ impl DesktopCore {
             page.find_index = None;
             return page.render();
         }
-        let matches = find_matches_in_document(&page.doc, &page.css, page.width, page.height, &trimmed);
+        let page_css = page.combined_css();
+        let matches = find_matches_in_document(&page.doc, &page_css, page.width, page.height, &trimmed);
         if matches.is_empty() {
             page.find_query = trimmed;
             page.find_index = None;
@@ -645,7 +744,7 @@ impl DesktopCore {
             .ok_or_else(|| DesktopError::new("no_page", "No page is loaded for this tab."))?;
         if page.script.is_some() && x.is_finite() && y.is_finite() {
             let options = RenderOptions {
-                extra_css: page.css.clone(),
+                extra_css: page.combined_css(),
                 width: page.width,
                 height: page.height,
                 scroll_y: page.scroll_y,
@@ -1260,5 +1359,56 @@ mod tests {
         let changed = core.tick_page("tab", now_millis() as u64 + 1000).unwrap();
         assert_eq!(changed.render_count, 2);
         assert_ne!(core.frame("tab").unwrap(), first);
+    }
+
+    #[tokio::test]
+    async fn extension_css_injection_and_privacy_checked_fetch_work() {
+        let (core, fake) = test_core(vec![
+            (
+                "https://example.com/",
+                "text/html",
+                "<html><head><style>body{margin:0;background:#ffffff;}</style></head><body><p>Hello</p></body></html>",
+            ),
+            ("https://example.com/data.json", "application/json", "{\"ok\":true}"),
+        ]);
+        let loaded = core
+            .load_page("tab", "https://example.com/", 120, 80, false)
+            .await
+            .unwrap();
+        let before = core.frame("tab").unwrap();
+        let pixel = |frame: &[u8]| {
+            let offset = ((70 * 120) + 110) * 4;
+            [frame[offset], frame[offset + 1], frame[offset + 2]]
+        };
+        assert_eq!(pixel(&before), [255, 255, 255]);
+
+        let infos = core
+            .set_extension_css("body, html { background-color: #fff4d6 !important; }")
+            .unwrap();
+        assert_eq!(infos.len(), 1);
+        assert!(infos[0].render_count > loaded.render_count);
+        assert_eq!(pixel(&core.frame("tab").unwrap()), [255, 244, 214]);
+
+        core.set_extension_css("").unwrap();
+        assert_eq!(pixel(&core.frame("tab").unwrap()), [255, 255, 255]);
+
+        core.set_extension_css("body { background-color: #fff4d6 !important; }")
+            .unwrap();
+        core.load_page("tab-2", "https://example.com/", 120, 80, false)
+            .await
+            .unwrap();
+        assert_eq!(pixel(&core.frame("tab-2").unwrap()), [255, 244, 214]);
+        assert!(core.set_extension_css(&"a".repeat(70 * 1024)).is_err());
+
+        let fetched = core
+            .extension_fetch("https://example.com/data.json")
+            .await
+            .unwrap();
+        assert_eq!(fetched.status, 200);
+        assert_eq!(fetched.body, "{\"ok\":true}");
+        let calls_before = fake.calls().len();
+        let blocked = core.extension_fetch("http://127.0.0.1/").await.unwrap_err();
+        assert_eq!(blocked.code, "blocked_private");
+        assert_eq!(fake.calls().len(), calls_before);
     }
 }

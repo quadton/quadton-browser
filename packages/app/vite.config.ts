@@ -50,6 +50,7 @@ export default defineConfig({
       },
     },
   },
+  worker: { format: 'es' },
   server: { host: '0.0.0.0', port: 5173, strictPort: true, allowedHosts },
   preview: { host: '0.0.0.0', port: 4173, allowedHosts },
 });
