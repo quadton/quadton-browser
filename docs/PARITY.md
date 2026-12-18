@@ -36,3 +36,12 @@ out of scope for milestone 1.
 
 `cargo test -p quadton-contracts` writes TypeScript types into `packages/contracts/src/`
 using `ts-rs`. CI fails if the committed generated types differ from the Rust definitions.
+
+## Milestone 2 additions
+
+Milestone 2 adds Rust unit tests for the bitmap font (`crates/quadton-text`), block/inline/flex/table and
+positioned layout (`crates/quadton-layout`), paint command generation (`crates/quadton-paint`), software
+RGBA rasterization (`crates/quadton-render`) and the WASM C ABI (`crates/quadton-wasm`). `layout.test.ts`
+and `paint.test.ts` remain in the frozen v1 suite on `main`; the Rust tests cover the same core behaviours
+(metrics, wrapping, flex grow, absolute offsets, gradients, opacity, clips, glyph pixels, scroll) and
+`scripts/check-wasm.mjs` verifies the committed WebAssembly artifact from Node.

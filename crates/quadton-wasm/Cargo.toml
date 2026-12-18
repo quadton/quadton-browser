@@ -1,0 +1,16 @@
+[package]
+name = "quadton-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C ABI and WebAssembly entry points for the Quadton engine."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+quadton-html = { path = "../quadton-html" }
+quadton-css = { path = "../quadton-css" }
+quadton-layout = { path = "../quadton-layout" }
+quadton-paint = { path = "../quadton-paint" }
+quadton-render = { path = "../quadton-render" }

@@ -2,7 +2,7 @@
 
 **Private by design. Rendered by Quadton.**
 
-Quadton Browser is a privacy-first web browser with its own rendering engine, written in TypeScript by Quadton. Pages are fetched through a small locked-down proxy, parsed, styled, laid out and painted by the Quadton engine onto a canvas inside the browser's own shell. No iframes. No page scripts. No telemetry. No cookies stored.
+Quadton Browser is a privacy-first web browser with its own rendering engine by Quadton. The v1 alpha engine is written in TypeScript; the Rust rewrite on `rewrite/rust-engine` moves the engine, networking, privacy, storage and OS work to Rust while the shell, UI and extensions stay TypeScript. Pages are fetched through a small locked-down proxy, parsed, styled, laid out and painted by the Quadton engine onto a canvas inside the browser's own shell. No iframes. No page scripts in v1 alpha (QuickJS page scripts are milestone 4 of the rewrite). No telemetry. No cookies stored.
 
 - Repository: <https://github.com/quadton/quadton-browser>
 - Live site (Vercel free tier): <https://quadton-browser.vercel.app>
@@ -10,7 +10,9 @@ Quadton Browser is a privacy-first web browser with its own rendering engine, wr
 - Version: 1.0.0-alpha.1
 - Owner: Genesis (Bunny), Quadton
 
-> **Rust engine rewrite (milestone 1).** Branch `rewrite/rust-engine` adds the Rust workspace (`crates/quadton-*`), the Rust fetch proxy (`api/proxy.rs`), generated TypeScript contracts (`packages/contracts/src/`) and captured v1 parity fixtures (`fixtures/v1/`). TypeScript stays the language for the existing shell and UI. Production and the frozen v1 suite stay on `main` / `v1`. See [docs/PARITY.md](docs/PARITY.md).
+> **Rust engine rewrite (milestone 2: pixels + WASM).** Branch `rewrite/rust-engine` adds the Rust raster pipeline (`quadton-text`, `quadton-layout`, `quadton-paint`, `quadton-render`, `quadton-wasm`), a prebuilt WebAssembly module at `packages/app/public/wasm/quadton_engine.wasm` (rebuild with `npm run build:wasm`), and serves a Web Worker demo at `/wasm-demo.html` that renders offline samples and live pages fetched through `/api/proxy` (GET only, same privacy policy).
+>
+> Milestone 1 (`0de7653`) added the Rust workspace (`crates/quadton-*`), the Rust fetch proxy (`api/proxy.rs`), generated TypeScript contracts (`packages/contracts/src/`) and captured v1 parity fixtures (`fixtures/v1/`). TypeScript stays the language for the shell, UI and extensions. Page scripts are in scope for **milestone 4** using QuickJS through `rquickjs`, compiled natively and to WebAssembly so desktop and the web demo share the same script engine; extensions will compile to QuickJS bytecode/scripts in milestone 5. The full milestone order (desktop cutover, QuickJS DOM bindings, events, timers, proxy-only fetch, relayout/repaint on DOM changes, sandbox limits, timeout/kill for runaway scripts) and the final GitHub release gate are in [docs/PLAN.md](docs/PLAN.md). Production and the frozen v1 suite stay on `main` / `v1`. See [docs/PARITY.md](docs/PARITY.md).
 
 > **Alpha status.** This is a working v1 alpha, not a replacement for a mainstream browser. Read [What works and what does not](#what-works-and-what-does-not) before you try it on real sites.
 
@@ -60,6 +62,7 @@ Requirements: Node.js 20 or newer, npm.
 ```bash
 npm install
 npm run dev        # Vite dev server on http://localhost:5173, /api/proxy is served by the same handler
+# WASM demo: http://localhost:5173/wasm-demo.html (uses the committed wasm module; rebuild with npm run build:wasm)
 ```
 
 Or run the production build with the Node server:
@@ -77,17 +80,21 @@ npm run typecheck  # engine and app TypeScript
 npm test           # Vitest with coverage thresholds (engine, proxy, blocklist)
 npm run build      # engine (tsc) + app (Vite)
 npm run bench      # engine benchmark in Node + shell bundle size
-npm run check      # lint + typecheck + test + build
+npm run check      # lint + typecheck + test + build + WASM smoke check
+npm run check:wasm # smoke test the committed WASM module in Node (ABI + pixels)
+npm run build:wasm # rebuild the Rust engine for wasm32 and copy it to public/wasm (needs Rust + wasm32 target)
 npm run icons      # regenerate the brand SVG/PNG assets
 ```
 
-Rust workspace checks (milestone 1):
+Rust workspace checks (milestone 2):
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # includes captured v1 fixtures and writes packages/contracts/src/
-cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy --target wasm32-unknown-unknown
+cargo test --workspace                 # fixtures, layout/paint/render tests, wasm ABI tests, writes packages/contracts/src/
+cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy -p quadton-text -p quadton-layout -p quadton-paint -p quadton-render -p quadton-wasm --target wasm32-unknown-unknown
+npm run build:wasm                     # cargo build -p quadton-wasm --target wasm32-unknown-unknown --release + copy
+node scripts/check-wasm.mjs            # Node smoke test of packages/app/public/wasm/quadton_engine.wasm
 cargo build --bin proxy                # Vercel Rust function binary
 node_modules/.bin/vite-node scripts/capture-v1-fixtures.mjs   # recapture v1 fixtures
 ```
@@ -97,8 +104,8 @@ node_modules/.bin/vite-node scripts/capture-v1-fixtures.mjs   # recapture v1 fix
 The repository is ready for Vercel as one project:
 
 1. In Vercel, choose **Add New → Project** and import `quadton/quadton-browser`.
-2. Keep the defaults from `vercel.json`: install `npm install`, build `npm run build`, output directory `packages/app/dist`. The `api/proxy.rs` Rust binary becomes the serverless function at `/api/proxy` (the frozen v1 branch uses `api/proxy.js`).
-3. Deploy. No environment variables are required. Optional: `QUADTON_ALLOWED_ORIGINS` (comma-separated extra origins allowed to call the proxy from a browser).
+2. Keep the defaults from `vercel.json`: install `npm install`, build `npm run build`, output directory `packages/app/dist`. The committed `quadton_engine.wasm` is copied into `dist/wasm` by Vite. The `api/proxy.rs` Rust binary becomes the serverless function at `/api/proxy` (the frozen v1 branch uses `api/proxy.js`).
+3. Deploy. The WASM demo is available at `/wasm-demo.html`. No environment variables are required. Optional: `QUADTON_ALLOWED_ORIGINS` (comma-separated extra origins allowed to call the proxy from a browser).
 4. CLI alternative: `npx vercel --prod` from the repository root.
 
 The Vercel function has a 15 s maximum duration and the proxy itself stops at 10 s. No paid services, no keys and no AI features are used.
@@ -146,9 +153,9 @@ More: [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md) · [Roa
 Vitest covers the engine (HTML tokenizer/parser, CSS, cascade, layout, paint, reader, hit testing, streaming session), the fetch proxy core (URL/IP validation, headers, limits, redirects, error mapping, handler) and the blocklist parser/matcher.
 
 - 7 test files, 187 tests in the frozen v1 suite, including real-world coverage: user-agent defaults, links, external stylesheets and `@import`, inline styles, `light-dark()`, `@supports`/`@layer`, mixed inline runs, images, floats, grid basics, flex wrap, positioning, CSS variables, `calc()`, media queries, `:has()`, font shorthand, gradients, opacity, box-shadow, visibility, overflow clips, `noscript`, lazy `data-src`, and the proxy rate limit.
-- Milestone 1 ports the HTML, CSS, blocklist and proxy tests to Rust and adds captured v1 fixture parity tests in `fixtures/v1/`; the mapping is in [docs/PARITY.md](docs/PARITY.md).
+- Milestone 1 ports the HTML, CSS, blocklist and proxy tests to Rust and adds captured v1 fixture parity tests in `fixtures/v1/`; the mapping is in [docs/PARITY.md](docs/PARITY.md). Milestone 2 adds Rust tests for the bitmap font, layout, paint commands, rasterizer and WASM C ABI, plus a Node smoke test that instantiates the committed `.wasm` module and checks rendered pixels.
 - Coverage thresholds: lines 70, functions 75, statements 70 (run `npm test` for the current numbers; new tests raised engine coverage).
-- GitHub Actions workflow `.github/workflows/ci.yml` keeps the v1 Node checks (`npm ci`, lint, typecheck, test, build, benchmark) and adds a Rust job (`cargo fmt`, `clippy -D warnings`, `cargo test --workspace`, generated contract diff, wasm32 check, proxy binary build) for `main` and `rewrite/**` branches.
+- GitHub Actions workflow `.github/workflows/ci.yml` keeps the v1 Node checks (`npm ci`, lint, typecheck, test, build, benchmark), adds WASM demo/artifact checks, and a Rust job (`cargo fmt`, `clippy -D warnings`, `cargo test --workspace`, generated contract diff, wasm32 check for the engine crates, WASM release build + smoke check, proxy binary build) for `main` and `rewrite/**` branches.
 
 ## Licence
 

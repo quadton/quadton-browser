@@ -1,0 +1,15 @@
+[package]
+name = "quadton-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Software RGBA rasterizer for Quadton paint commands."
+
+[dependencies]
+quadton-css = { path = "../quadton-css" }
+quadton-paint = { path = "../quadton-paint" }
+quadton-text = { path = "../quadton-text" }
+
+[dev-dependencies]
+quadton-html = { path = "../quadton-html" }
+quadton-layout = { path = "../quadton-layout" }

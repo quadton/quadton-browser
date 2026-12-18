@@ -14,6 +14,11 @@ members = [
   "crates/quadton-css",
   "crates/quadton-privacy",
   "crates/quadton-net",
+  "crates/quadton-text",
+  "crates/quadton-layout",
+  "crates/quadton-paint",
+  "crates/quadton-render",
+  "crates/quadton-wasm",
 ]
 
 [workspace.package]

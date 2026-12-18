@@ -2,7 +2,30 @@
 
 This roadmap is honest about what v1 alpha is and keeps future work in small, testable steps. Nothing here is a promise of a date.
 
-## v1.0 alpha (this repository)
+## Rust engine rewrite (active on `rewrite/rust-engine`)
+
+`main` stays on the frozen v1 TypeScript engine until the rewrite is accepted. The detailed plan is in
+[docs/PLAN.md](PLAN.md); one milestone is done per turn:
+
+1. **Milestone 1 — Rust core + proxy (done, `0de7653`).** HTML/DOM/CSS/privacy/net crates, Rust Vercel proxy,
+   generated TypeScript contracts, v1 parity fixtures.
+2. **Milestone 2 — Pixels + WASM (current).** Bitmap font, layout, paint command list, software RGBA
+   rasterizer and the WASM C ABI; prebuilt `quadton_engine.wasm` driven by a Web Worker; `/wasm-demo.html`
+   renders offline samples and live pages through the proxy; wasm32 build and Node smoke check in CI.
+3. **Milestone 3 — Desktop shell + engine cutover.** Desktop host, switch the app to the Rust pipeline,
+   close remaining layout/CSS parity gaps.
+4. **Milestone 4 — QuickJS page scripts.** Page JavaScript is in scope: QuickJS through `rquickjs`, built
+   natively and to WASM so desktop and the web demo share it. DOM bindings, events, timers, `fetch` only
+   through the privacy proxy, DOM changes trigger relayout/repaint, sandbox limits, and a timeout/kill
+   watchdog for runaway scripts.
+5. **Milestone 5 — Extensions + polish.** Extensions stay TypeScript and compile to QuickJS scripts/bytecode
+   for the same sandboxed host; explicit permission APIs through Rust; shell polish.
+6. **Milestone 6 — v3 cutover + release prep.** Cut production over to Rust after v3 script support is
+   finished, build desktop installers (Windows, macOS, Linux), write release notes, and prepare the GitHub
+   release with installers, notes and the web demo link. Do **not** publish the release until Bunny
+   explicitly approves it.
+
+## v1.0 alpha (frozen on `main` / `v1`)
 
 Shipped in 1.0.0-alpha.1:
 
@@ -25,7 +48,7 @@ Shipped in 1.0.0-alpha.1:
 
 ## v2 (direction)
 
-- Optional **sandboxed JavaScript**, off by default and opt-in per site, isolated from the shell (no DOM, no storage, no network except through the proxy allowlist).
+- **Sandboxed JavaScript** is now planned in the Rust rewrite as milestone 4: QuickJS (`rquickjs`) with DOM bindings, events, timers, proxy-only fetch, relayout/repaint, sandbox limits and a timeout/kill watchdog. See [docs/PLAN.md](PLAN.md).
 - A JavaScript-free forms path: read-only control display now, later a local form preview and explicit POST consent dialog.
 - Multiple blocklist subscriptions with automatic updates and staleness hints.
 - Opt-in end-to-end encrypted sync of bookmarks and settings.

@@ -11,7 +11,7 @@
   },
   "rewrites": [
     {
-      "source": "/((?!api/).*)",
+      "source": "/((?!api/|wasm/|wasm-demo\\.html).*)",
       "destination": "/index.html"
     }
   ],
@@ -19,25 +19,52 @@
     {
       "source": "/assets/(.*)",
       "headers": [
-        { "key": "cache-control", "value": "public, max-age=31536000, immutable" }
+        {
+          "key": "cache-control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/wasm/(.*)",
+      "headers": [
+        {
+          "key": "cache-control",
+          "value": "public, max-age=3600"
+        }
       ]
     },
     {
       "source": "/brand/(.*)",
       "headers": [
-        { "key": "cache-control", "value": "public, max-age=86400" }
+        {
+          "key": "cache-control",
+          "value": "public, max-age=86400"
+        }
       ]
     },
     {
       "source": "/((?!api/).*)",
       "headers": [
-        { "key": "x-content-type-options", "value": "nosniff" },
-        { "key": "referrer-policy", "value": "no-referrer" },
-        { "key": "x-frame-options", "value": "DENY" },
-        { "key": "permissions-policy", "value": "geolocation=(), camera=(), microphone=(), payment=(), usb=()" },
+        {
+          "key": "x-content-type-options",
+          "value": "nosniff"
+        },
+        {
+          "key": "referrer-policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "x-frame-options",
+          "value": "DENY"
+        },
+        {
+          "key": "permissions-policy",
+          "value": "geolocation=(), camera=(), microphone=(), payment=(), usb=()"
+        },
         {
           "key": "content-security-policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'"
         }
       ]
     }

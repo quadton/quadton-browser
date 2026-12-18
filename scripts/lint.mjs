@@ -93,7 +93,11 @@ for (const file of walk(path.join(root, 'packages/engine/src'), ['.ts'])) {
 const appSrc = walk(path.join(root, 'packages/app/src'), ['.ts']);
 if (appSrc.length === 0) problems.push('packages/app/src: no source files found');
 
-const FETCH_ALLOWED = new Set(['packages/app/src/lib/network.ts', 'packages/app/src/viewer/page-view.ts']);
+const FETCH_ALLOWED = new Set([
+  'packages/app/src/lib/network.ts',
+  'packages/app/src/viewer/page-view.ts',
+  'packages/app/src/wasm/worker.ts', // same-origin fetch of /wasm/quadton_engine.wasm
+]);
 for (const file of appSrc) {
   const src = stripComments(fs.readFileSync(file, 'utf8'));
   const iframeUse = /<iframe\b|createElement\(\s*['"]iframe['"]\s*\)|['"]iframe['"]\s*:/i.exec(src);
@@ -102,7 +106,7 @@ for (const file of appSrc) {
   }
   const m = /\bfetch\s*\(/.exec(src);
   if (m && !FETCH_ALLOWED.has(rel(file))) {
-    report(file, lineOf(src, m.index), 'proxy-only', 'network calls belong in lib/network.ts or the viewer image loader');
+    report(file, lineOf(src, m.index), 'proxy-only', 'network calls belong in lib/network.ts, the viewer image loader or the wasm worker module fetch');
   }
   if (/\bWebSocket\b|\bEventSource\b|\bsendBeacon\b/.test(src)) {
     report(file, 1, 'no-telemetry', 'websockets, event streams and beacons are not allowed');
@@ -164,7 +168,17 @@ const REQUIRED = [
   'packages/app/public/brand/icon-512.png',
   'packages/app/public/brand/banner-dark.svg',
   'packages/app/index.html',
+  'packages/app/wasm-demo.html',
   'packages/app/public/manifest.webmanifest',
+  'packages/app/public/wasm/quadton_engine.wasm',
+  'crates/quadton-text/src/lib.rs',
+  'crates/quadton-layout/src/lib.rs',
+  'crates/quadton-paint/src/lib.rs',
+  'crates/quadton-render/src/lib.rs',
+  'crates/quadton-wasm/src/lib.rs',
+  'scripts/build-wasm.mjs',
+  'scripts/check-wasm.mjs',
+  'docs/PLAN.md',
   'api/proxy.rs',
   'server/proxy-server.mjs',
   'vercel.json',
@@ -178,6 +192,15 @@ const REQUIRED = [
 ];
 for (const f of REQUIRED) {
   if (!fs.existsSync(path.join(root, f))) problems.push(`${f}: required file is missing`);
+}
+
+const vercel = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'));
+const appHeaders = vercel.headers.find((h) => h.source === '/((?!api/).*)');
+const csp = appHeaders?.headers.find((h) => h.key === 'content-security-policy')?.value || '';
+if (!csp.includes("'wasm-unsafe-eval'")) problems.push("vercel.json: CSP script-src must allow 'wasm-unsafe-eval' for the WASM engine");
+const spaRewrite = vercel.rewrites.find((r) => r.source.startsWith('/((?!api/'));
+if (spaRewrite && !spaRewrite.source.includes('wasm-demo')) {
+  problems.push('vercel.json: SPA rewrite must not catch /wasm-demo.html');
 }
 
 const rootPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));

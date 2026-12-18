@@ -10,6 +10,44 @@ server/           proxy-core.mjs    shared fetch proxy logic (Node http/https + 
 api/proxy.rs      Vercel Rust serverless proxy (milestone 1; v1 used api/proxy.js around proxy-core.mjs)
 ```
 
+
+## Rust engine rewrite (milestone 2)
+
+`rewrite/rust-engine` adds the Rust engine crates while the TypeScript shell and demo UI stay in
+`packages/app`. Production stays on the v1 TypeScript engine until the cutover milestone; see
+[docs/PLAN.md](PLAN.md).
+
+```
+crates/quadton-html      streaming HTML parser and entities
+crates/quadton-dom       document tree and DOM operations
+crates/quadton-css       tokens, parser, selectors, cascade and computed styles
+crates/quadton-text      embedded bitmap font metrics and glyph masks (ASCII 32-126)
+crates/quadton-layout    box tree, block/inline/flex/table and positioned layout
+crates/quadton-paint     layout -> paint command list
+crates/quadton-render    software RGBA8 rasterizer (AA rounded rects, gradients, glyphs, opacity, clips)
+crates/quadton-wasm      C ABI WebAssembly module (cdylib), no wasm-bindgen CLI
+crates/quadton-privacy   proxy URL/IP/header/content-type policy and blocklist
+crates/quadton-net       Rust fetch proxy and rate limits
+crates/quadton-contracts generated TypeScript contract types
+api/proxy.rs             Vercel Rust serverless proxy
+packages/app/src/wasm    demo controller, Web Worker wasm host and offline samples
+packages/app/wasm-demo.html  public demo page at /wasm-demo.html
+packages/app/public/wasm/quadton_engine.wasm  committed prebuilt module served with the demo
+```
+
+WASM demo flow: `demo.ts` fetches live pages and linked stylesheets only through `proxyFetch` /
+`fetchTextResource` (`/api/proxy`), or picks an offline sample. It sends HTML, combined CSS, viewport size
+and scroll offset to `worker.ts`. The worker owns the WebAssembly instance, writes strings with `qt_alloc`,
+calls `qt_render`, copies the RGBA frame from `qt_pixel_ptr`/`qt_pixel_len`, frees the buffers with
+`qt_free` and transfers the pixel buffer back. The page paints the frame with `ImageData` on a canvas;
+wheel and keyboard scrolling re-render at the new `scroll_y`. The worker uses only same-origin module and
+asset fetches. CSP adds `'wasm-unsafe-eval'` in `script-src` and `worker-src 'self'`; the SPA rewrite in
+`vercel.json` excludes `wasm-demo.html` and `/wasm/`.
+
+Page scripts are not part of milestone 2. Milestone 4 embeds QuickJS via `rquickjs` (native and WASM) with
+DOM bindings, events, timers, proxy-only fetch, dirty relayout/repaint, sandbox limits and a timeout/kill
+watchdog, as described in [docs/PLAN.md](PLAN.md).
+
 ## Engine (`packages/engine`)
 
 The engine is backend-agnostic. It never touches `document`, `window`, canvases, networks or the file system; `scripts/lint.mjs` enforces this. Text measurement and image decoding are injected by the host.

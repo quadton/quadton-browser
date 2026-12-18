@@ -6,6 +6,9 @@ import { createProxyHandler } from '../../server/proxy-core.mjs';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const proxy = createProxyHandler();
+// Optional per-process hostname allowlist for cloud previews (never hard-code a host).
+const previewHost = process.env.QUADTON_PREVIEW_HOST;
+const allowedHosts = previewHost ? [previewHost] : undefined;
 
 export default defineConfig({
   resolve: {
@@ -39,7 +42,13 @@ export default defineConfig({
     sourcemap: false,
     cssCodeSplit: false,
     reportCompressedSize: true,
+    rollupOptions: {
+      input: {
+        main: path.resolve(dir, 'index.html'),
+        wasmDemo: path.resolve(dir, 'wasm-demo.html'),
+      },
+    },
   },
-  server: { host: '0.0.0.0', port: 5173, strictPort: true },
-  preview: { host: '0.0.0.0', port: 4173 },
+  server: { host: '0.0.0.0', port: 5173, strictPort: true, allowedHosts },
+  preview: { host: '0.0.0.0', port: 4173, allowedHosts },
 });
