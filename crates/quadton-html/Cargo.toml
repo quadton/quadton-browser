@@ -1,0 +1,12 @@
+[package]
+name = "quadton-html"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Streaming HTML tokenizer, entities and tree builder."
+
+[dependencies]
+quadton-dom = { path = "../quadton-dom" }
+
+[dev-dependencies]
+serde_json = { workspace = true }

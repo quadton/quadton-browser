@@ -2,7 +2,32 @@
 
 This roadmap is honest about what v1 alpha is and keeps future work in small, testable steps. Nothing here is a promise of a date.
 
-## v1.0 alpha (this repository)
+## Rust engine rewrite (active on `rewrite/rust-engine`)
+
+`main` stays on the frozen v1 TypeScript engine until the rewrite is accepted. The detailed plan is in
+[docs/PLAN.md](PLAN.md); one milestone is done per turn:
+
+1. **Milestone 1 — Rust core + proxy (done, `0de7653`).** HTML/DOM/CSS/privacy/net crates, Rust Vercel proxy,
+   generated TypeScript contracts, v1 parity fixtures.
+2. **Milestone 2 — Pixels + WASM (done, `d778c66`).** Bitmap font, layout, paint command list, software RGBA
+   rasterizer and the WASM C ABI; prebuilt `quadton_engine.wasm` driven by a Web Worker; `/wasm-demo.html`
+   renders offline samples and live pages through the proxy; wasm32 build and Node smoke check in CI.
+3. **Milestone 3 — Desktop shell + engine cutover (done, `75e2d703`).** Tauri 2 desktop shell, Rust
+   networking/privacy, SQLite store, and the shared `quadton-engine` pipeline wrapped by `quadton-wasm`.
+4. **Milestone 4 — QuickJS page scripts (done, `467ae5e`).** QuickJS through `rquickjs`, built natively and
+   to WASM so desktop and the web demo share it. DOM bindings, events, timers, `fetch` only through the
+   privacy layer, DOM changes trigger relayout/repaint, sandbox limits, and a timeout/kill watchdog.
+5. **Milestone 5 — Extensions (done, `d40775f`).** TypeScript extension API and loader, Web Worker sandbox with
+   explicit permissions, sample "Reading Tint" extension (toolbar command + injected CSS) working in the web
+   app, desktop Rust wiring for extension CSS and privacy-checked fetch. Extensions stay TypeScript and have
+   no direct network or OS access; if moved onto QuickJS later, TypeScript compiles to JS first.
+6. **Milestone 6 — v3 cutover + release prep (current).** Merge the rewrite into `main` so Vercel
+   production serves the Rust engine and Rust proxy. Build Tauri installers for Windows, macOS and Linux in
+   GitHub Actions, attach them to a draft prerelease tagged `v3.0.0-alpha.1`, and include release notes and
+   the web demo link. The frozen v1 engine stays on branch `v1` and tag `v1.0.0-alpha.1`. Do **not** publish
+   the release until Bunny explicitly approves it.
+
+## v1.0 alpha (frozen on `main` / `v1`)
 
 Shipped in 1.0.0-alpha.1:
 
@@ -25,7 +50,7 @@ Shipped in 1.0.0-alpha.1:
 
 ## v2 (direction)
 
-- Optional **sandboxed JavaScript**, off by default and opt-in per site, isolated from the shell (no DOM, no storage, no network except through the proxy allowlist).
+- **Sandboxed JavaScript** is now planned in the Rust rewrite as milestone 4: QuickJS (`rquickjs`) with DOM bindings, events, timers, proxy-only fetch, relayout/repaint, sandbox limits and a timeout/kill watchdog. See [docs/PLAN.md](PLAN.md).
 - A JavaScript-free forms path: read-only control display now, later a local form preview and explicit POST consent dialog.
 - Multiple blocklist subscriptions with automatic updates and staleness hints.
 - Opt-in end-to-end encrypted sync of bookmarks and settings.

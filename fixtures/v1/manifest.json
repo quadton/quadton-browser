@@ -1,0 +1,16 @@
+{
+  "source": {
+    "branch": "v1",
+    "tag": "v1.0.0-alpha.1",
+    "commit": "0deae2c2c5f89ecf8f0fd7b2fe4703a5ca15b4cb"
+  },
+  "capturedAt": "2026-12-18",
+  "generator": "scripts/capture-v1-fixtures.mjs",
+  "files": [
+    "html.json",
+    "css.json",
+    "blocklist.json",
+    "proxy.json",
+    "proxy-dns.json"
+  ]
+}

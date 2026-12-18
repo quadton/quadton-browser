@@ -1,0 +1,920 @@
+{
+  "source": "packages/engine/test/blocklist.test.ts (v1)",
+  "version": "2026.12",
+  "labels": {
+    "ads": "Advertising",
+    "analytics": "Analytics",
+    "trackers": "Tracking",
+    "social": "Social trackers",
+    "fingerprinting": "Fingerprinting",
+    "custom": "Custom list"
+  },
+  "bundled": [
+    {
+      "domain": "doubleclick.net",
+      "category": "ads"
+    },
+    {
+      "domain": "googlesyndication.com",
+      "category": "ads"
+    },
+    {
+      "domain": "googleadservices.com",
+      "category": "ads"
+    },
+    {
+      "domain": "adservice.google.com",
+      "category": "ads"
+    },
+    {
+      "domain": "adnxs.com",
+      "category": "ads"
+    },
+    {
+      "domain": "adsrvr.org",
+      "category": "ads"
+    },
+    {
+      "domain": "rubiconproject.com",
+      "category": "ads"
+    },
+    {
+      "domain": "pubmatic.com",
+      "category": "ads"
+    },
+    {
+      "domain": "openx.net",
+      "category": "ads"
+    },
+    {
+      "domain": "casalemedia.com",
+      "category": "ads"
+    },
+    {
+      "domain": "criteo.com",
+      "category": "ads"
+    },
+    {
+      "domain": "criteo.net",
+      "category": "ads"
+    },
+    {
+      "domain": "taboola.com",
+      "category": "ads"
+    },
+    {
+      "domain": "outbrain.com",
+      "category": "ads"
+    },
+    {
+      "domain": "amazon-adsystem.com",
+      "category": "ads"
+    },
+    {
+      "domain": "adroll.com",
+      "category": "ads"
+    },
+    {
+      "domain": "bidswitch.net",
+      "category": "ads"
+    },
+    {
+      "domain": "contextweb.com",
+      "category": "ads"
+    },
+    {
+      "domain": "indexww.com",
+      "category": "ads"
+    },
+    {
+      "domain": "mathtag.com",
+      "category": "ads"
+    },
+    {
+      "domain": "media.net",
+      "category": "ads"
+    },
+    {
+      "domain": "mgid.com",
+      "category": "ads"
+    },
+    {
+      "domain": "outbrainimg.com",
+      "category": "ads"
+    },
+    {
+      "domain": "revcontent.com",
+      "category": "ads"
+    },
+    {
+      "domain": "sharethrough.com",
+      "category": "ads"
+    },
+    {
+      "domain": "smartadserver.com",
+      "category": "ads"
+    },
+    {
+      "domain": "spotxchange.com",
+      "category": "ads"
+    },
+    {
+      "domain": "teads.tv",
+      "category": "ads"
+    },
+    {
+      "domain": "tremorhub.com",
+      "category": "ads"
+    },
+    {
+      "domain": "yieldmo.com",
+      "category": "ads"
+    },
+    {
+      "domain": "zemanta.com",
+      "category": "ads"
+    },
+    {
+      "domain": "33across.com",
+      "category": "ads"
+    },
+    {
+      "domain": "adform.net",
+      "category": "ads"
+    },
+    {
+      "domain": "adition.com",
+      "category": "ads"
+    },
+    {
+      "domain": "admob.com",
+      "category": "ads"
+    },
+    {
+      "domain": "applovin.com",
+      "category": "ads"
+    },
+    {
+      "domain": "inmobi.com",
+      "category": "ads"
+    },
+    {
+      "domain": "mopub.com",
+      "category": "ads"
+    },
+    {
+      "domain": "flashtalking.com",
+      "category": "ads"
+    },
+    {
+      "domain": "simpli.fi",
+      "category": "ads"
+    },
+    {
+      "domain": "sovrn.com",
+      "category": "ads"
+    },
+    {
+      "domain": "gumgum.com",
+      "category": "ads"
+    },
+    {
+      "domain": "districtm.io",
+      "category": "ads"
+    },
+    {
+      "domain": "loopme.me",
+      "category": "ads"
+    },
+    {
+      "domain": "triplelift.com",
+      "category": "ads"
+    },
+    {
+      "domain": "undertone.com",
+      "category": "ads"
+    },
+    {
+      "domain": "advertising.com",
+      "category": "ads"
+    },
+    {
+      "domain": "aolads.com",
+      "category": "ads"
+    },
+    {
+      "domain": "adsafeprotected.com",
+      "category": "ads"
+    },
+    {
+      "domain": "adcolony.com",
+      "category": "ads"
+    },
+    {
+      "domain": "tapjoy.com",
+      "category": "ads"
+    },
+    {
+      "domain": "vungle.com",
+      "category": "ads"
+    },
+    {
+      "domain": "chartboost.com",
+      "category": "ads"
+    },
+    {
+      "domain": "supersonicads.com",
+      "category": "ads"
+    },
+    {
+      "domain": "inner-active.mobi",
+      "category": "ads"
+    },
+    {
+      "domain": "popads.net",
+      "category": "ads"
+    },
+    {
+      "domain": "propellerads.com",
+      "category": "ads"
+    },
+    {
+      "domain": "adcash.com",
+      "category": "ads"
+    },
+    {
+      "domain": "exoclick.com",
+      "category": "ads"
+    },
+    {
+      "domain": "juicyads.com",
+      "category": "ads"
+    },
+    {
+      "domain": "trafficjunky.com",
+      "category": "ads"
+    },
+    {
+      "domain": "onclickads.net",
+      "category": "ads"
+    },
+    {
+      "domain": "clickadu.com",
+      "category": "ads"
+    },
+    {
+      "domain": "hilltopads.net",
+      "category": "ads"
+    },
+    {
+      "domain": "adsterra.com",
+      "category": "ads"
+    },
+    {
+      "domain": "bidvertiser.com",
+      "category": "ads"
+    },
+    {
+      "domain": "adblade.com",
+      "category": "ads"
+    },
+    {
+      "domain": "ads.yahoo.com",
+      "category": "ads"
+    },
+    {
+      "domain": "adtech.yahooinc.com",
+      "category": "ads"
+    },
+    {
+      "domain": "yieldmanager.com",
+      "category": "ads"
+    },
+    {
+      "domain": "rightmedia.net",
+      "category": "ads"
+    },
+    {
+      "domain": "google-analytics.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "googletagmanager.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "scorecardresearch.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "quantserve.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "comscore.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "hotjar.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "mixpanel.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "segment.io",
+      "category": "analytics"
+    },
+    {
+      "domain": "segment.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "amplitude.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "heap.io",
+      "category": "analytics"
+    },
+    {
+      "domain": "heapanalytics.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "fullstory.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "clarity.ms",
+      "category": "analytics"
+    },
+    {
+      "domain": "mouseflow.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "luckyorange.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "inspectlet.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "statcounter.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "chartbeat.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "parsely.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "newrelic.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "nr-data.net",
+      "category": "analytics"
+    },
+    {
+      "domain": "bugsnag.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "sentry.io",
+      "category": "analytics"
+    },
+    {
+      "domain": "datadoghq.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "loggly.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "kissmetrics.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "omniture.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "2o7.net",
+      "category": "analytics"
+    },
+    {
+      "domain": "omtrdc.net",
+      "category": "analytics"
+    },
+    {
+      "domain": "demdex.net",
+      "category": "analytics"
+    },
+    {
+      "domain": "everesttech.net",
+      "category": "analytics"
+    },
+    {
+      "domain": "adobedtm.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "matomo.cloud",
+      "category": "analytics"
+    },
+    {
+      "domain": "plausible.io",
+      "category": "analytics"
+    },
+    {
+      "domain": "umami.is",
+      "category": "analytics"
+    },
+    {
+      "domain": "clicky.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "getclicky.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "quantcast.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "quantcount.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "adobedc.net",
+      "category": "analytics"
+    },
+    {
+      "domain": "branch.io",
+      "category": "analytics"
+    },
+    {
+      "domain": "appsflyer.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "adjust.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "kochava.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "singular.net",
+      "category": "analytics"
+    },
+    {
+      "domain": "onesignal.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "pushwoosh.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "airship.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "braze.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "iterable.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "klaviyo.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "optimizely.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "vwo.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "crazyegg.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "sessioncam.com",
+      "category": "analytics"
+    },
+    {
+      "domain": "bluekai.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "krxd.net",
+      "category": "trackers"
+    },
+    {
+      "domain": "exelator.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "addthis.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "sharethis.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "tapad.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "bidr.io",
+      "category": "trackers"
+    },
+    {
+      "domain": "agkn.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "rlcdn.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "crwdcntrl.net",
+      "category": "trackers"
+    },
+    {
+      "domain": "lijit.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "adsymptotic.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "matomo.org",
+      "category": "trackers"
+    },
+    {
+      "domain": "digilant.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "turn.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "mediamath.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "thetradedesk.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "zeotap.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "id5-sync.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "crtt.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "doubleverify.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "moatads.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "integralads.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "iasds01.com",
+      "category": "trackers"
+    },
+    {
+      "domain": "facebook.net",
+      "category": "social"
+    },
+    {
+      "domain": "connect.facebook.net",
+      "category": "social"
+    },
+    {
+      "domain": "pixel.facebook.com",
+      "category": "social"
+    },
+    {
+      "domain": "an.facebook.com",
+      "category": "social"
+    },
+    {
+      "domain": "analytics.tiktok.com",
+      "category": "social"
+    },
+    {
+      "domain": "analytics.tiktokv.com",
+      "category": "social"
+    },
+    {
+      "domain": "business-api.tiktok.com",
+      "category": "social"
+    },
+    {
+      "domain": "ads.tiktok.com",
+      "category": "social"
+    },
+    {
+      "domain": "ads-twitter.com",
+      "category": "social"
+    },
+    {
+      "domain": "static.ads-twitter.com",
+      "category": "social"
+    },
+    {
+      "domain": "analytics.twitter.com",
+      "category": "social"
+    },
+    {
+      "domain": "ads.linkedin.com",
+      "category": "social"
+    },
+    {
+      "domain": "px.ads.linkedin.com",
+      "category": "social"
+    },
+    {
+      "domain": "snap.licdn.com",
+      "category": "social"
+    },
+    {
+      "domain": "ct.pinterest.com",
+      "category": "social"
+    },
+    {
+      "domain": "log.pinterest.com",
+      "category": "social"
+    },
+    {
+      "domain": "alb.reddit.com",
+      "category": "social"
+    },
+    {
+      "domain": "events.reddit.com",
+      "category": "social"
+    },
+    {
+      "domain": "sc-static.net",
+      "category": "social"
+    },
+    {
+      "domain": "tr.snapchat.com",
+      "category": "social"
+    },
+    {
+      "domain": "ads.pinterest.com",
+      "category": "social"
+    },
+    {
+      "domain": "business.facebook.com",
+      "category": "social"
+    },
+    {
+      "domain": "ads.instagram.com",
+      "category": "social"
+    },
+    {
+      "domain": "ads-api.twitter.com",
+      "category": "social"
+    },
+    {
+      "domain": "fingerprintjs.com",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "fpjs.io",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "deviceatlas.com",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "maxmind.com",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "sift.com",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "siftscience.com",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "threatmetrix.com",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "iovation.com",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "perimeterx.net",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "px-cloud.net",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "datadome.co",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "arkoselabs.com",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "mc.yandex.ru",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "metrika.yandex.ru",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "an.yandex.ru",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "top-fwz1.mail.ru",
+      "category": "fingerprinting"
+    },
+    {
+      "domain": "rating.gemius.com",
+      "category": "fingerprinting"
+    }
+  ],
+  "parse": [
+    {
+      "text": "# comment line\n! adblock style comment\n0.0.0.0 ads.example.com\n127.0.0.1 tracker.example.net  # trailing comment\n::1 ipv6.example.org\nplain.example.org\n*.wild.example.org\n.dot.example.org\n0.0.0.0 localhost\n0.0.0.0 0.0.0.0\nbad line with too many words here\nnot a domain!\n",
+      "expected": [
+        "ads.example.com",
+        "tracker.example.net",
+        "ipv6.example.org",
+        "plain.example.org",
+        "wild.example.org",
+        "dot.example.org"
+      ]
+    },
+    {
+      "text": "0.0.0.0 ADS.Example.com\nads.example.com\nADS.EXAMPLE.COM\n",
+      "expected": [
+        "ads.example.com"
+      ]
+    },
+    {
+      "text": "",
+      "expected": []
+    },
+    {
+      "text": "\r\n# only comments\r\n",
+      "expected": []
+    },
+    {
+      "text": "0.0.0.0 a.example.com\r\n0.0.0.0 b.example.com\r\n",
+      "expected": [
+        "a.example.com",
+        "b.example.com"
+      ]
+    }
+  ],
+  "hosts": [
+    {
+      "host": "doubleclick.net",
+      "expected": {
+        "domain": "doubleclick.net",
+        "category": "ads"
+      }
+    },
+    {
+      "host": "www.google-analytics.com",
+      "expected": {
+        "domain": "google-analytics.com",
+        "category": "analytics"
+      }
+    },
+    {
+      "host": "static.ads-twitter.com",
+      "expected": {
+        "domain": "static.ads-twitter.com",
+        "category": "social"
+      }
+    },
+    {
+      "host": "ads-twitter.com",
+      "expected": {
+        "domain": "ads-twitter.com",
+        "category": "social"
+      }
+    },
+    {
+      "host": "fpjs.io",
+      "expected": {
+        "domain": "fpjs.io",
+        "category": "fingerprinting"
+      }
+    },
+    {
+      "host": "connect.facebook.net",
+      "expected": {
+        "domain": "connect.facebook.net",
+        "category": "social"
+      }
+    },
+    {
+      "host": "a.b.doubleclick.net",
+      "expected": {
+        "domain": "doubleclick.net",
+        "category": "ads"
+      }
+    },
+    {
+      "host": "notdoubleclick.net",
+      "expected": null
+    },
+    {
+      "host": "doubleclick.net.example.com",
+      "expected": null
+    },
+    {
+      "host": "example.com",
+      "expected": null
+    },
+    {
+      "host": "",
+      "expected": null
+    },
+    {
+      "host": "DOUBLECLICK.NET.",
+      "expected": {
+        "domain": "doubleclick.net",
+        "category": "ads"
+      }
+    },
+    {
+      "host": "sub.tracker.example.org",
+      "expected": {
+        "domain": "tracker.example.org",
+        "category": "custom"
+      }
+    }
+  ],
+  "customSize": 193,
+  "hostnameOf": [
+    {
+      "url": "https://Example.com:443/path",
+      "expected": "example.com"
+    },
+    {
+      "url": "http://user:pass@sub.example.org/x",
+      "expected": "sub.example.org"
+    },
+    {
+      "url": "http://[::1]:8080/",
+      "expected": "[::1]"
+    },
+    {
+      "url": "quadton://settings",
+      "expected": ""
+    },
+    {
+      "url": "not a url",
+      "expected": ""
+    }
+  ]
+}

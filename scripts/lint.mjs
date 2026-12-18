@@ -93,7 +93,17 @@ for (const file of walk(path.join(root, 'packages/engine/src'), ['.ts'])) {
 const appSrc = walk(path.join(root, 'packages/app/src'), ['.ts']);
 if (appSrc.length === 0) problems.push('packages/app/src: no source files found');
 
-const FETCH_ALLOWED = new Set(['packages/app/src/lib/network.ts', 'packages/app/src/viewer/page-view.ts']);
+const FETCH_ALLOWED = new Set([
+  'packages/app/src/lib/network.ts',
+  'packages/app/src/viewer/page-view.ts',
+  'packages/app/src/wasm/worker.ts', // same-origin fetch of /wasm/quadton_engine.wasm
+]);
+// The extension API and worker declare a `fetch` method and block dangerous
+// globals by name; they never call the browser's direct fetch API.
+const EXTENSION_SANDBOX_FILES = new Set([
+  'packages/app/src/extensions/api.ts',
+  'packages/app/src/extensions/extension-worker.ts',
+]);
 for (const file of appSrc) {
   const src = stripComments(fs.readFileSync(file, 'utf8'));
   const iframeUse = /<iframe\b|createElement\(\s*['"]iframe['"]\s*\)|['"]iframe['"]\s*:/i.exec(src);
@@ -101,11 +111,13 @@ for (const file of appSrc) {
     report(file, lineOf(src, iframeUse.index), 'no-iframe', 'the app must not use iframes');
   }
   const m = /\bfetch\s*\(/.exec(src);
-  if (m && !FETCH_ALLOWED.has(rel(file))) {
-    report(file, lineOf(src, m.index), 'proxy-only', 'network calls belong in lib/network.ts or the viewer image loader');
+  if (m && !FETCH_ALLOWED.has(rel(file)) && !EXTENSION_SANDBOX_FILES.has(rel(file))) {
+    report(file, lineOf(src, m.index), 'proxy-only', 'network calls belong in lib/network.ts, the viewer image loader or the wasm worker module fetch');
   }
   if (/\bWebSocket\b|\bEventSource\b|\bsendBeacon\b/.test(src)) {
-    report(file, 1, 'no-telemetry', 'websockets, event streams and beacons are not allowed');
+    if (!EXTENSION_SANDBOX_FILES.has(rel(file))) {
+      report(file, 1, 'no-telemetry', 'websockets, event streams and beacons are not allowed');
+    }
   }
   const analytics = /\b(google-analytics|googletagmanager|mixpanel|posthog|amplitude|segment\.io|sentry\.io|fullstory|hotjar|datadog)\b/i.exec(src);
   if (analytics) {
@@ -164,11 +176,50 @@ const REQUIRED = [
   'packages/app/public/brand/icon-512.png',
   'packages/app/public/brand/banner-dark.svg',
   'packages/app/index.html',
+  'packages/app/wasm-demo.html',
+  'packages/app/desktop.html',
+  'packages/app/src/desktop/main.ts',
+  'packages/app/src/desktop/bridge.ts',
+  'packages/app/src/desktop/desktop.css',
+  'packages/app/src/extensions/types.ts',
+  'packages/app/src/extensions/api.ts',
+  'packages/app/src/extensions/manifest.ts',
+  'packages/app/src/extensions/policy.ts',
+  'packages/app/src/extensions/extension-host.ts',
+  'packages/app/src/extensions/extension-worker.ts',
+  'packages/app/src/extensions/sample/manifest.ts',
+  'packages/app/src/extensions/sample/extension.ts',
+  'packages/app/test/extensions.test.ts',
+  'packages/app/vitest.config.ts',
+  'crates/quadton-engine/src/lib.rs',
+  'crates/quadton-scripts/src/lib.rs',
+  'crates/quadton-scripts/src/bootstrap.js',
+  'crates/quadton-store/src/lib.rs',
+  'crates/quadton-desktop-core/src/lib.rs',
+  'src-tauri/Cargo.toml',
+  'src-tauri/tauri.conf.json',
+  'src-tauri/src/lib.rs',
+  'src-tauri/icons/32x32.png',
+  'src-tauri/icons/128x128.png',
+  'src-tauri/icons/128x128@2x.png',
+  'src-tauri/icons/icon.png',
   'packages/app/public/manifest.webmanifest',
-  'api/proxy.js',
+  'packages/app/public/wasm/quadton_engine.wasm',
+  'crates/quadton-text/src/lib.rs',
+  'crates/quadton-layout/src/lib.rs',
+  'crates/quadton-paint/src/lib.rs',
+  'crates/quadton-render/src/lib.rs',
+  'crates/quadton-wasm/src/lib.rs',
+  'scripts/build-wasm.mjs',
+  'scripts/check-wasm.mjs',
+  'docs/PLAN.md',
+  'api/proxy.rs',
   'server/proxy-server.mjs',
   'vercel.json',
   '.github/workflows/ci.yml',
+  '.github/workflows/release.yml',
+  '.github/release-notes.md',
+  'scripts/collect-release-assets.mjs',
   'LICENSE',
   'README.md',
   'docs/ARCHITECTURE.md',
@@ -180,11 +231,50 @@ for (const f of REQUIRED) {
   if (!fs.existsSync(path.join(root, f))) problems.push(`${f}: required file is missing`);
 }
 
+const vercel = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'));
+const appHeaders = vercel.headers.find((h) => h.source === '/((?!api/).*)');
+const csp = appHeaders?.headers.find((h) => h.key === 'content-security-policy')?.value || '';
+if (!csp.includes("'wasm-unsafe-eval'")) problems.push("vercel.json: CSP script-src must allow 'wasm-unsafe-eval' for the WASM engine");
+const spaRewrite = vercel.rewrites.find((r) => r.source.startsWith('/((?!api/'));
+if (spaRewrite && !spaRewrite.source.includes('wasm-demo')) {
+  problems.push('vercel.json: SPA rewrite must not catch /wasm-demo.html');
+}
+
 const rootPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 if (rootPkg.license !== 'MIT') problems.push('package.json: license must be MIT');
 const appPkg = JSON.parse(fs.readFileSync(path.join(root, 'packages/app/package.json'), 'utf8'));
 for (const dep of Object.keys(appPkg.dependencies || {})) {
-  if (dep !== '@quadton/engine') problems.push(`packages/app/package.json: unexpected runtime dependency ${dep}`);
+  if (dep !== '@quadton/engine' && dep !== '@tauri-apps/api') {
+    problems.push(`packages/app/package.json: unexpected runtime dependency ${dep}`);
+  }
+}
+
+// Desktop frontend is UI only: it talks to Rust through the Tauri bridge and
+// never imports the TypeScript engine, the Vercel proxy network layer or a
+// browser fetch API.
+for (const file of [...walk(path.join(root, 'packages/app/src/desktop'), ['.ts']), path.join(root, 'packages/app/desktop.html')]) {
+  if (!fs.existsSync(file)) continue;
+  const src = stripComments(fs.readFileSync(file, 'utf8'));
+  if (/from\s+['"][^'"]*(@quadton\/engine|lib\/network|\/pages\/internal)[^'"]*['"]/.test(src)) {
+    report(file, 1, 'desktop-ui-only', 'desktop UI must not import the engine, network layer or browser internal pages');
+  }
+  if (/\b(localStorage|sessionStorage|indexedDB)\b/.test(src)) {
+    report(file, 1, 'desktop-ui-only', 'desktop state belongs in the Rust SQLite store, not web storage');
+  }
+}
+const tauriConfPath = path.join(root, 'src-tauri/tauri.conf.json');
+if (fs.existsSync(tauriConfPath)) {
+  const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
+  const windowUrl = tauriConf.app?.windows?.[0]?.url;
+  if (windowUrl !== 'desktop.html') problems.push('src-tauri/tauri.conf.json: main window must load desktop.html');
+  const csp = tauriConf.app?.security?.csp || "";
+  if (!csp.includes("default-src 'self'") || csp.includes('unsafe-eval')) {
+    problems.push('src-tauri/tauri.conf.json: CSP must stay locked down without unsafe-eval');
+  }
+}
+const desktopCss = fs.readFileSync(path.join(root, 'packages/app/src/desktop/desktop.css'), 'utf8');
+for (const token of ['#F5F5F7', '#5AC8FA', '#FBD020', '#141416']) {
+  if (!desktopCss.toUpperCase().includes(token.toUpperCase())) problems.push(`packages/app/src/desktop/desktop.css: missing brand colour ${token}`);
 }
 
 // Internal pages must be reachable from the engine-rendered shell.

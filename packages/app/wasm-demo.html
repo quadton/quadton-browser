@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#141416" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="Quadton Browser Rust engine WebAssembly demo: real pages laid out and painted by the native Rust engine running in a Web Worker." />
+    <title>Quadton Rust engine · WASM demo</title>
+    <link rel="icon" type="image/svg+xml" href="/brand/icon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/brand/icon-32.png" />
+  </head>
+  <body>
+    <header class="demo-top">
+      <div class="demo-brand">
+        <img src="/brand/icon-32.png" width="28" height="28" alt="" />
+        <span>Quadton Rust engine</span>
+      </div>
+      <div class="demo-badges">
+        <span class="demo-chip sky">Rust → WebAssembly</span>
+        <span class="demo-chip banana">Web Worker raster</span>
+        <span class="demo-chip" id="worker-badge" data-state="loading">loading engine…</span>
+      </div>
+    </header>
+
+    <main class="demo-main">
+      <section class="demo-hero">
+        <div>
+          <h1>Real pages, rendered by Rust pixels</h1>
+          <p>
+            HTML parsing, CSS cascade, layout, paint commands, QuickJS page scripts and a software RGBA rasterizer run in a Web Worker.
+            Pick an offline sample or load a live page through the privacy proxy.
+          </p>
+        </div>
+        <div class="demo-source" id="page-meta">waiting for the first frame…</div>
+      </section>
+
+      <section class="demo-controls" aria-label="Demo controls">
+        <div class="demo-samples" id="samples" role="group" aria-label="Offline samples"></div>
+        <form class="demo-form" id="url-form">
+          <input
+            id="url-input"
+            type="text"
+            inputmode="url"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="https://example.com"
+            aria-label="Page address to fetch through the proxy"
+            value="https://example.com/"
+          />
+          <button class="demo-btn primary" id="load-btn" type="submit">Load via proxy</button>
+        </form>
+      </section>
+
+      <p class="demo-note">
+        Live URLs are fetched by <code>/api/proxy</code> (GET only, public addresses only, no cookies or referer).
+        Linked stylesheets and public external scripts are fetched the same way. Page scripts run in QuickJS built from the same Rust code as the desktop engine; their fetch and XHR calls go only through the privacy proxy. Try the QuickJS login sample: click the email field and type.
+      </p>
+
+      <div class="demo-statusbar">
+        <p class="demo-status" id="status" role="status" aria-live="polite">Starting the Rust WebAssembly worker…</p>
+        <div class="demo-meta" id="scroll-readout">scroll 0 / 0</div>
+      </div>
+      <p class="demo-script-note" id="script-note" hidden></p>
+
+      <div class="demo-stage-wrap">
+        <div class="demo-stage" id="stage">
+          <canvas id="viewport" width="960" height="630" aria-label="Page rendered by the Quadton Rust engine"></canvas>
+        </div>
+        <div class="demo-scrollhint">
+          <span><strong>Scroll over the page</strong> with the wheel, arrow keys or Page Up / Page Down to re-render at a new scroll offset.</span>
+          <span><a href="/">Open Quadton Browser</a></span>
+        </div>
+      </div>
+
+      <footer class="demo-footer">
+        <span>Same Rust crates as the desktop engine: quadton-html, quadton-css, quadton-layout, quadton-paint, quadton-render, quadton-scripts (QuickJS via rquickjs) and quadton-wasm.</span>
+        <span>Quadton Browser · MIT licence</span>
+      </footer>
+    </main>
+
+    <script type="module" src="/src/wasm/demo.ts"></script>
+  </body>
+</html>

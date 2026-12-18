@@ -1,0 +1,13 @@
+[package]
+name = "quadton-contracts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared serializable contracts that generate TypeScript types."
+
+[dependencies]
+serde = { workspace = true }
+ts-rs = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

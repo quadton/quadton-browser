@@ -1,0 +1,53 @@
+{
+  "cases": [
+    {
+      "host": "example.com",
+      "addresses": [
+        "93.184.216.34"
+      ],
+      "expected": {
+        "ok": true,
+        "addresses": [
+          "93.184.216.34"
+        ]
+      }
+    },
+    {
+      "host": "evil.test",
+      "addresses": [
+        "93.184.216.34",
+        "127.0.0.1"
+      ],
+      "expected": {
+        "ok": false,
+        "code": "blocked_private"
+      }
+    },
+    {
+      "host": "evil.test",
+      "addresses": [
+        "::1"
+      ],
+      "expected": {
+        "ok": false,
+        "code": "blocked_private"
+      }
+    },
+    {
+      "host": "nope.invalid",
+      "addresses": "error",
+      "expected": {
+        "ok": false,
+        "code": "dns_error"
+      }
+    },
+    {
+      "host": "nope.invalid",
+      "addresses": [],
+      "expected": {
+        "ok": false,
+        "code": "dns_error"
+      }
+    }
+  ]
+}

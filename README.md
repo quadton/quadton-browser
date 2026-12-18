@@ -2,13 +2,17 @@
 
 **Private by design. Rendered by Quadton.**
 
-Quadton Browser is a privacy-first web browser with its own rendering engine, written in TypeScript by Quadton. Pages are fetched through a small locked-down proxy, parsed, styled, laid out and painted by the Quadton engine onto a canvas inside the browser's own shell. No iframes. No page scripts. No telemetry. No cookies stored.
+Quadton Browser is a privacy-first web browser with its own rendering engine by Quadton. The Rust engine is on `main`: the engine, networking, privacy, storage and OS work are in Rust, while the shell, UI and extensions stay TypeScript. QuickJS runs page scripts natively on desktop and through WebAssembly on the web. The frozen v1 TypeScript engine stays on branch `v1` and tag `v1.0.0-alpha.1`. Pages are fetched through a small locked-down proxy, parsed, styled, laid out and painted by the Quadton engine onto a canvas inside the browser's own shell. No iframes. No telemetry. No cookies stored.
 
 - Repository: <https://github.com/quadton/quadton-browser>
 - Live site (Vercel free tier): <https://quadton-browser.vercel.app>
 - Licence: MIT
 - Version: 1.0.0-alpha.1
 - Owner: Genesis (Bunny), Quadton
+
+> **Rust engine rewrite (milestone 6: cutover, installers and release prep).** `main` now carries the Rust engine, Rust proxy, QuickJS page scripts, Tauri desktop app and TypeScript extensions. Production at <https://quadton-browser.vercel.app> serves the Rust WASM engine and `/api/proxy`; the QuickJS and extension demos are at <https://quadton-browser.vercel.app/wasm-demo.html> and the main app. The frozen v1 TypeScript engine stays on branch `v1` and tag `v1.0.0-alpha.1` (`0deae2c`). Milestone 5 (`d40775f`) added the TypeScript extension API and loader (`packages/app/src/extensions/`): strict manifests with explicit permissions (`commands`, `contentStyles`, `storage`, `network`, `tabs`), one sandboxed Web Worker per extension, sanitized CSS, bounded storage, and fetch only through `/api/proxy` (web) or Rust privacy checks + `quadton-net` (desktop). The sample "Reading Tint" extension adds a toolbar command that toggles a warm page tint and remembers its state across reload in the web app. Desktop extension storage is in memory for the session only. Milestone 4 (`467ae5e`) added QuickJS page scripts through `rquickjs` (native + WASM), DOM bindings, events, timers, privacy-checked fetch, relayout/repaint, sandbox limits and a kill watchdog. Milestone 3 (`75e2d703`) added the Tauri 2 desktop shell (`src-tauri`, package `quadton-desktop`), SQLite store (`quadton-store`), and shared `quadton-engine` pipeline wrapped by `quadton-wasm` (prebuilt module at `packages/app/public/wasm/quadton_engine.wasm`).
+>
+> Milestone 2 (`d778c66`) added the Rust raster pipeline, WebAssembly module and demo. Milestone 1 (`0de7653`) added the Rust workspace (`crates/quadton-*`), the Rust fetch proxy (`api/proxy.rs`), generated TypeScript contracts (`packages/contracts/src/`) and captured v1 parity fixtures (`fixtures/v1/`). TypeScript stays the language for the shell, UI and extensions. Milestone 6 adds a GitHub Actions release workflow for Windows, macOS and Linux installers and a draft prerelease tagged `v3.0.0-alpha.1`; the release stays a draft until Bunny approves publishing. The installers are unsigned. See [docs/PLAN.md](docs/PLAN.md) and [docs/PARITY.md](docs/PARITY.md).
 
 > **Alpha status.** This is a working v1 alpha, not a replacement for a mainstream browser. Read [What works and what does not](#what-works-and-what-does-not) before you try it on real sites.
 
@@ -35,7 +39,7 @@ Quadton Browser is a privacy-first web browser with its own rendering engine, wr
   - `quadton://settings`, `history`, `bookmarks`, `downloads`, `privacy`, `sitedata`, `gallery`, `about`, `shortcuts`
   - Error pages: blocked private address, blocked host, bad scheme, blocked port, DNS failure, timeout, too large, too many redirects, unsupported type, proxy unavailable, rate limited, script-required page notice, upstream error
   - Demo gallery: article with reader mode (`demo/article`), shop grid with flexbox (`demo/shop`), forms and tables (`demo/forms`), CSS showcase (`demo/css`), long page (`demo/long`), image page (`demo/images`), error sample (`demo/error`).
-- **Fetch proxy** (`server/proxy-core.mjs`, shared by the local Node server and the Vercel function `api/proxy.js`): GET only, http/https only, ports 80/443 only, no credentials in URLs, private/loopback/link-local/CGNAT/multicast/reserved IPv4 and IPv6 blocked after DNS lookup with the connection pinned to the validated address, redirects re-validated (max 5), 10 s timeout, 4 MB download cap and 2 MB text cap, a best-effort per-IP rate limit (300 requests per minute, `429 rate_limited` with `Retry-After`), strict content-type allowlist, upstream response headers replaced by a safe allowlist, `Set-Cookie` and `Referer` never passed, `DNT: 1` and `Sec-GPC: 1` always sent.
+- **Fetch proxy**: in milestone 1 the Vercel function `api/proxy.rs` uses the Rust `quadton-net` and `quadton-privacy` crates. The frozen v1 `server/proxy-core.mjs` stays on `main` / `v1` for the legacy Node server. Both are GET only, http/https only, ports 80/443 only, with no credentials in URLs; private/loopback/link-local/CGNAT/multicast/reserved IPv4 and IPv6 are blocked after DNS lookup and the connection is pinned to validated addresses; redirects are re-validated (max 5); 10 s timeout; 16 MB download cap and 12 MB text cap; a best-effort per-IP rate limit (300 requests per minute, `429 rate_limited` with `Retry-After`); strict content-type allowlist; upstream response headers replaced by a safe allowlist; `Set-Cookie` and `Referer` never passed; `DNT: 1` and `Sec-GPC: 1` always sent.
 
 ### Not in v1 alpha (honest limits)
 
@@ -58,6 +62,7 @@ Requirements: Node.js 20 or newer, npm.
 ```bash
 npm install
 npm run dev        # Vite dev server on http://localhost:5173, /api/proxy is served by the same handler
+# WASM demo: http://localhost:5173/wasm-demo.html (uses the committed wasm module; rebuild with npm run build:wasm)
 ```
 
 Or run the production build with the Node server:
@@ -65,6 +70,21 @@ Or run the production build with the Node server:
 ```bash
 npm run build      # builds the engine and the app into packages/app/dist
 npm run proxy      # http://localhost:3000  (app, /api/proxy, /api/health)
+```
+
+Desktop app (Tauri 2, Linux needs the WebKitGTK/GTK development libraries):
+
+```bash
+npm run desktop:dev     # tauri dev: starts the Vite frontend and the native Tauri window
+npm run desktop:build   # tauri build: frontend + Rust release binary + installer bundles
+npm run desktop:build -- --no-bundle   # frontend + Rust release binary only
+```
+
+In a container without a display or WebKitGTK libraries, use the pure Rust crates and the frontend preview instead:
+
+```bash
+cargo test -p quadton-engine -p quadton-store -p quadton-desktop-core -p quadton-wasm
+npm run build && npm run preview -w @quadton/app   # opens /desktop.html as a browser preview (no backend)
 ```
 
 Checks:
@@ -75,8 +95,25 @@ npm run typecheck  # engine and app TypeScript
 npm test           # Vitest with coverage thresholds (engine, proxy, blocklist)
 npm run build      # engine (tsc) + app (Vite)
 npm run bench      # engine benchmark in Node + shell bundle size
-npm run check      # lint + typecheck + test + build
+npm run check      # lint + typecheck + test + build + WASM smoke check
+npm run check:wasm # smoke test the committed WASM module in Node (ABI + pixels)
+npm run build:wasm # rebuild the Rust engine for wasm32 and copy it to public/wasm (needs Rust + wasm32 target)
 npm run icons      # regenerate the brand SVG/PNG assets
+```
+
+Rust workspace checks (milestone 3; `quadton-desktop` needs the Tauri system libraries, so the pure checks exclude it):
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --exclude quadton-desktop -- -D warnings
+cargo test --workspace --exclude quadton-desktop   # fixtures, engine/layout/paint/render tests, store, desktop core, wasm ABI tests, writes packages/contracts/src/
+cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy -p quadton-text -p quadton-layout -p quadton-paint -p quadton-render -p quadton-engine -p quadton-wasm --target wasm32-unknown-unknown
+npm run build:wasm                     # cargo build -p quadton-wasm --target wasm32-unknown-unknown --release + copy
+node scripts/check-wasm.mjs            # Node smoke test of packages/app/public/wasm/quadton_engine.wasm
+cargo clippy -p quadton-desktop --all-targets -- -D warnings   # with WebKitGTK/GTK libs installed
+npm run desktop:build -- --no-bundle    # with WebKitGTK/GTK libs installed
+cargo build --bin proxy                # Vercel Rust function binary
+node_modules/.bin/vite-node scripts/capture-v1-fixtures.mjs   # recapture v1 fixtures
 ```
 
 ## Deploy to Vercel (free tier)
@@ -84,8 +121,8 @@ npm run icons      # regenerate the brand SVG/PNG assets
 The repository is ready for Vercel as one project:
 
 1. In Vercel, choose **Add New → Project** and import `quadton/quadton-browser`.
-2. Keep the defaults from `vercel.json`: install `npm install`, build `npm run build`, output directory `packages/app/dist`. The `api/proxy.js` file becomes the serverless function at `/api/proxy`.
-3. Deploy. No environment variables are required. Optional: `QUADTON_ALLOWED_ORIGINS` (comma-separated extra origins allowed to call the proxy from a browser).
+2. Keep the defaults from `vercel.json`: install `npm install`, build `npm run build`, output directory `packages/app/dist`. The committed `quadton_engine.wasm` is copied into `dist/wasm` by Vite. The `api/proxy.rs` Rust binary becomes the serverless function at `/api/proxy` (the frozen v1 branch uses `api/proxy.js`).
+3. Deploy. The WASM demo is available at `/wasm-demo.html`. No environment variables are required. Optional: `QUADTON_ALLOWED_ORIGINS` (comma-separated extra origins allowed to call the proxy from a browser).
 4. CLI alternative: `npx vercel --prod` from the repository root.
 
 The Vercel function has a 15 s maximum duration and the proxy itself stops at 10 s. No paid services, no keys and no AI features are used.
@@ -115,12 +152,17 @@ Honest reading: parse and paint are inside target; **style and layout are over t
 ```
 packages/engine/   @quadton/engine: HTML, CSS, layout, paint, reader (no DOM, no browser code)
 packages/app/      shell: tabs, omnibox, privacy centre, canvas viewer, internal pages, demos
-server/            proxy-core.mjs (shared), proxy-server.mjs (local Node server)
-api/proxy.js       Vercel serverless fetch proxy
+                   desktop.html + src/desktop/*: UI-only Tauri desktop shell
+packages/contracts/ generated TypeScript contract types (ts-rs)
+server/            proxy-core.mjs (frozen v1), proxy-server.mjs (local Node server)
+api/proxy.rs       Vercel Rust serverless fetch proxy
+crates/            Rust workspace: contracts, dom, html, css, privacy, net, text, layout, paint, render, engine, wasm, store, desktop-core
+src-tauri/         Tauri 2 desktop host (package quadton-desktop), config, capabilities and icons
+fixtures/v1/       captured v1 fixture outputs for Rust parity tests
 brand/             icon, wordmark, banners (SVG + PNG), copied to packages/app/public/brand
-docs/              architecture, privacy, roadmap, benchmarks
-scripts/           lint.mjs, bench.mjs, gen-brand.mjs
-.github/workflows/ CI: lint, typecheck, test, build, benchmark smoke run
+docs/              architecture, privacy, roadmap, benchmarks, parity
+scripts/           lint.mjs, bench.mjs, gen-brand.mjs, gen-rust-data.mjs, capture-v1-fixtures.mjs
+.github/workflows/ CI: v1 Node checks and Rust fmt/clippy/test/wasm checks
 ```
 
 More: [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md) · [Roadmap](docs/ROADMAP.md) · [Benchmarks](docs/BENCHMARKS.md).
@@ -129,9 +171,10 @@ More: [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md) · [Roa
 
 Vitest covers the engine (HTML tokenizer/parser, CSS, cascade, layout, paint, reader, hit testing, streaming session), the fetch proxy core (URL/IP validation, headers, limits, redirects, error mapping, handler) and the blocklist parser/matcher.
 
-- 7 test files, 185 tests passing on 2026-12-17, including real-world coverage: user-agent defaults, links, external stylesheets and `@import`, inline styles, `light-dark()`, `@supports`/`@layer`, mixed inline runs, images, floats, grid basics, flex wrap, positioning, CSS variables, `calc()`, media queries, `:has()`, font shorthand, gradients, opacity, box-shadow, visibility, overflow clips, `noscript`, lazy `data-src`, and the proxy rate limit.
+- 7 test files, 187 tests in the frozen v1 suite, including real-world coverage: user-agent defaults, links, external stylesheets and `@import`, inline styles, `light-dark()`, `@supports`/`@layer`, mixed inline runs, images, floats, grid basics, flex wrap, positioning, CSS variables, `calc()`, media queries, `:has()`, font shorthand, gradients, opacity, box-shadow, visibility, overflow clips, `noscript`, lazy `data-src`, and the proxy rate limit.
+- Milestone 1 ports the HTML, CSS, blocklist and proxy tests to Rust and adds captured v1 fixture parity tests in `fixtures/v1/`; the mapping is in [docs/PARITY.md](docs/PARITY.md). Milestone 2 adds Rust tests for the bitmap font, layout, paint commands, rasterizer and WASM C ABI, plus a Node smoke test that instantiates the committed `.wasm` module and checks rendered pixels.
 - Coverage thresholds: lines 70, functions 75, statements 70 (run `npm test` for the current numbers; new tests raised engine coverage).
-- GitHub Actions workflow `.github/workflows/ci.yml` runs on pushes and pull requests to `main`: `npm ci`, lint, typecheck, test, build, benchmark smoke run.
+- GitHub Actions workflow `.github/workflows/ci.yml` keeps the v1 Node checks (`npm ci`, lint, typecheck, test, build, benchmark), adds WASM demo and desktop shell output checks, a Rust job (`cargo fmt`, `clippy -D warnings` and `cargo test` excluding the Tauri crate, generated contract diff, wasm32 check for the portable crates, WASM release build + smoke check, proxy binary build), and a `desktop` job that installs WebKitGTK/GTK libraries, runs the pure engine/store/desktop-core tests, clippy for `quadton-desktop` and builds the Tauri app without installers for `main` and `rewrite/**` branches. `.github/workflows/release.yml` builds the Windows, macOS and Linux installers and attaches them to a draft prerelease.
 
 ## Licence
 

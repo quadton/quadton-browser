@@ -1,0 +1,6 @@
+[package]
+name = "quadton-dom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Arena DOM with node handles for the Quadton engine."

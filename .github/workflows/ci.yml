@@ -2,16 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'rewrite/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'rewrite/**']
 
 permissions:
   contents: read
 
 jobs:
   check:
-    name: Lint, typecheck, test, build
+    name: Lint, typecheck, test, build (v1 Node suite)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -39,5 +39,116 @@ jobs:
       - name: Build engine and app
         run: npm run build
 
+      - name: WASM demo and desktop shell built
+        run: test -f packages/app/dist/wasm-demo.html && test -f packages/app/dist/wasm/quadton_engine.wasm && test -f packages/app/dist/desktop.html
+
+      - name: WASM artifact smoke check
+        run: npm run check:wasm
+
       - name: Benchmark smoke run
         run: npm run bench
+
+  rust:
+    name: Rust fmt, clippy, test, generated types, wasm check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --exclude quadton-desktop -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace --exclude quadton-desktop
+
+      - name: Generated TypeScript contracts are current
+        run: git diff --exit-code -- packages/contracts
+
+      - name: Portable crates compile for wasm32
+        run: cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy -p quadton-text -p quadton-layout -p quadton-paint -p quadton-render -p quadton-engine -p quadton-scripts -p quadton-wasm --target wasm32-unknown-unknown
+
+      - name: Ensure clang is present for the QuickJS WASM build
+        run: clang --version
+
+      - name: Build WASM engine and smoke check fresh output
+        run: |
+          cargo build -p quadton-wasm --target wasm32-unknown-unknown --release
+          node scripts/check-wasm.mjs target/wasm32-unknown-unknown/release/quadton_wasm.wasm
+
+      - name: Build Vercel proxy binary
+        run: cargo build --bin proxy
+
+  desktop:
+    name: Tauri desktop app (native Rust engine, Rust networking, SQLite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-desktop-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-desktop-
+            ${{ runner.os }}-cargo-
+
+      - name: Install Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev libsoup-3.0-dev libxdo-dev
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test native engine, store, desktop core and WASM wrapper
+        run: cargo test -p quadton-engine -p quadton-scripts -p quadton-store -p quadton-desktop-core -p quadton-wasm
+
+      - name: Clippy Tauri shell
+        run: cargo clippy -p quadton-desktop --all-targets -- -D warnings
+
+      - name: Build desktop app (frontend + Rust binary, no installer)
+        run: npm run desktop:build -- --no-bundle
+
+      - name: Desktop build outputs exist
+        run: test -f packages/app/dist/desktop.html && test -x target/release/quadton-desktop

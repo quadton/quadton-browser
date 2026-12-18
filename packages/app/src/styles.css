@@ -387,6 +387,16 @@ input {
 }
 
 .nav-btns,
+.ext-commands {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ext-commands[hidden] {
+  display: none;
+}
+
 .tool-btns {
   display: flex;
   align-items: center;

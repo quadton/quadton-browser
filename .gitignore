@@ -1,8 +1,8 @@
 node_modules/
-dist/
+packages/app/dist/
+packages/engine/dist/
 coverage/
 .vercel/
+target/
 *.log
 .DS_Store
-.env
-.env.*

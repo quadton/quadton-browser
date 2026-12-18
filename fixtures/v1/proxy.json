@@ -1,0 +1,536 @@
+{
+  "source": "packages/engine/test/proxy.test.ts (v1) / server/proxy-core.mjs",
+  "urls": [
+    {
+      "url": "https://example.com/",
+      "ok": true,
+      "href": "https://example.com/"
+    },
+    {
+      "url": "http://example.com/path?q=1#x",
+      "ok": true,
+      "href": "http://example.com/path?q=1#x"
+    },
+    {
+      "url": "https://EXAMPLE.COM:443/",
+      "ok": true,
+      "href": "https://example.com/"
+    },
+    {
+      "url": "http://example.com:80/",
+      "ok": true,
+      "href": "http://example.com/"
+    },
+    {
+      "url": "javascript:alert(1)",
+      "ok": false,
+      "code": "blocked_scheme"
+    },
+    {
+      "url": "file:///etc/passwd",
+      "ok": false,
+      "code": "blocked_scheme"
+    },
+    {
+      "url": "ftp://example.com/",
+      "ok": false,
+      "code": "blocked_scheme"
+    },
+    {
+      "url": "data:text/html,hi",
+      "ok": false,
+      "code": "blocked_scheme"
+    },
+    {
+      "url": "gopher://x",
+      "ok": false,
+      "code": "blocked_scheme"
+    },
+    {
+      "url": "chrome://settings",
+      "ok": false,
+      "code": "blocked_scheme"
+    },
+    {
+      "url": "view-source:https://x.com",
+      "ok": false,
+      "code": "blocked_scheme"
+    },
+    {
+      "url": "",
+      "ok": false,
+      "code": "missing_url"
+    },
+    {
+      "url": "   ",
+      "ok": false,
+      "code": "missing_url"
+    },
+    {
+      "url": "not a url",
+      "ok": false,
+      "code": "bad_url"
+    },
+    {
+      "url": "https://",
+      "ok": false,
+      "code": "bad_url"
+    },
+    {
+      "url": "http://exa mple.com/",
+      "ok": false,
+      "code": "bad_url"
+    },
+    {
+      "url": "https://user:pass@example.com/",
+      "ok": false,
+      "code": "bad_url"
+    },
+    {
+      "url": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ok": false,
+      "code": "bad_url"
+    },
+    {
+      "url": "http://example.com:8080/",
+      "ok": false,
+      "code": "blocked_port"
+    },
+    {
+      "url": "https://example.com:22/",
+      "ok": false,
+      "code": "blocked_port"
+    },
+    {
+      "url": "http://example.com:443/",
+      "ok": false,
+      "code": "blocked_port"
+    },
+    {
+      "url": "https://example.com:80/",
+      "ok": false,
+      "code": "blocked_port"
+    },
+    {
+      "url": "http://localhost/",
+      "ok": false,
+      "code": "blocked_host"
+    },
+    {
+      "url": "http://LOCALHOST./",
+      "ok": false,
+      "code": "blocked_host"
+    },
+    {
+      "url": "http://foo.localhost/",
+      "ok": false,
+      "code": "blocked_host"
+    },
+    {
+      "url": "http://printer.local/",
+      "ok": false,
+      "code": "blocked_host"
+    },
+    {
+      "url": "http://db.internal/",
+      "ok": false,
+      "code": "blocked_host"
+    },
+    {
+      "url": "http://metadata.google.internal/",
+      "ok": false,
+      "code": "blocked_host"
+    },
+    {
+      "url": "http://intranet/",
+      "ok": false,
+      "code": "blocked_host"
+    },
+    {
+      "url": "http://127.0.0.1/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://127.1/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://2130706433/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://0x7f000001/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://0.0.0.0/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://10.1.2.3/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://172.16.0.1/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://172.31.255.255/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://192.168.1.1/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://169.254.169.254/latest/meta-data/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://100.64.0.1/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://[::1]/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://[::]/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://[fe80::1]/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://[fd00::1]/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://[::ffff:127.0.0.1]/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://[::ffff:10.0.0.1]/",
+      "ok": false,
+      "code": "blocked_private"
+    },
+    {
+      "url": "http://93.184.216.34/",
+      "ok": true,
+      "href": "http://93.184.216.34/"
+    },
+    {
+      "url": "http://[2606:2800:220:1:248:1893:25c8:1946]/",
+      "ok": true,
+      "href": "http://[2606:2800:220:1:248:1893:25c8:1946]/"
+    },
+    {
+      "url": null,
+      "ok": false,
+      "code": "missing_url"
+    }
+  ],
+  "privateTrue": [
+    {
+      "ip": "0.0.0.0",
+      "expected": true
+    },
+    {
+      "ip": "10.0.0.1",
+      "expected": true
+    },
+    {
+      "ip": "100.64.0.1",
+      "expected": true
+    },
+    {
+      "ip": "100.127.255.255",
+      "expected": true
+    },
+    {
+      "ip": "127.0.0.1",
+      "expected": true
+    },
+    {
+      "ip": "127.255.255.254",
+      "expected": true
+    },
+    {
+      "ip": "169.254.1.1",
+      "expected": true
+    },
+    {
+      "ip": "172.16.0.1",
+      "expected": true
+    },
+    {
+      "ip": "172.31.255.255",
+      "expected": true
+    },
+    {
+      "ip": "192.0.0.1",
+      "expected": true
+    },
+    {
+      "ip": "192.0.2.5",
+      "expected": true
+    },
+    {
+      "ip": "192.168.0.1",
+      "expected": true
+    },
+    {
+      "ip": "198.18.0.1",
+      "expected": true
+    },
+    {
+      "ip": "198.51.100.2",
+      "expected": true
+    },
+    {
+      "ip": "203.0.113.9",
+      "expected": true
+    },
+    {
+      "ip": "224.0.0.1",
+      "expected": true
+    },
+    {
+      "ip": "240.0.0.1",
+      "expected": true
+    },
+    {
+      "ip": "255.255.255.255",
+      "expected": true
+    },
+    {
+      "ip": "::",
+      "expected": true
+    },
+    {
+      "ip": "::1",
+      "expected": true
+    },
+    {
+      "ip": "fe80::1",
+      "expected": true
+    },
+    {
+      "ip": "febf::1",
+      "expected": true
+    },
+    {
+      "ip": "fc00::1",
+      "expected": true
+    },
+    {
+      "ip": "fd12:3456::1",
+      "expected": true
+    },
+    {
+      "ip": "ff02::1",
+      "expected": true
+    },
+    {
+      "ip": "::ffff:127.0.0.1",
+      "expected": true
+    },
+    {
+      "ip": "::ffff:192.168.1.1",
+      "expected": true
+    },
+    {
+      "ip": "64:ff9b::10.0.0.1",
+      "expected": true
+    },
+    {
+      "ip": "2001:db8::1",
+      "expected": true
+    },
+    {
+      "ip": "100::1",
+      "expected": true
+    },
+    {
+      "ip": "",
+      "expected": true
+    },
+    {
+      "ip": "not-an-ip",
+      "expected": true
+    },
+    {
+      "ip": "999.1.1.1",
+      "expected": true
+    }
+  ],
+  "privateFalse": [
+    {
+      "ip": "1.1.1.1",
+      "expected": false
+    },
+    {
+      "ip": "8.8.8.8",
+      "expected": false
+    },
+    {
+      "ip": "93.184.216.34",
+      "expected": false
+    },
+    {
+      "ip": "172.15.255.255",
+      "expected": false
+    },
+    {
+      "ip": "172.32.0.0",
+      "expected": false
+    },
+    {
+      "ip": "100.63.255.255",
+      "expected": false
+    },
+    {
+      "ip": "100.128.0.0",
+      "expected": false
+    },
+    {
+      "ip": "192.169.0.1",
+      "expected": false
+    },
+    {
+      "ip": "11.0.0.1",
+      "expected": false
+    },
+    {
+      "ip": "2606:4700:4700::1111",
+      "expected": false
+    },
+    {
+      "ip": "2001:4860:4860::8888",
+      "expected": false
+    },
+    {
+      "ip": "::ffff:8.8.8.8",
+      "expected": false
+    },
+    {
+      "ip": "64:ff9b::8.8.8.8",
+      "expected": false
+    }
+  ],
+  "requestHeaders": {
+    "user-agent": "QuadtonBrowser/1.0 (alpha; privacy-first; +https://github.com/quadton/quadton-browser)",
+    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,text/css,*/*;q=0.5",
+    "accept-language": "en;q=0.9",
+    "accept-encoding": "identity",
+    "dnt": "1",
+    "sec-gpc": "1",
+    "pragma": "no-cache",
+    "cache-control": "no-cache"
+  },
+  "contentTypes": [
+    {
+      "input": "text/html; charset=ISO-8859-1",
+      "allowed": true,
+      "normalized": "text/html; charset=utf-8",
+      "textual": true
+    },
+    {
+      "input": "text/css",
+      "allowed": true,
+      "normalized": "text/css; charset=utf-8",
+      "textual": true
+    },
+    {
+      "input": "image/png",
+      "allowed": true,
+      "normalized": "image/png",
+      "textual": false
+    },
+    {
+      "input": "image/svg+xml",
+      "allowed": true,
+      "normalized": "image/svg+xml",
+      "textual": true
+    },
+    {
+      "input": "application/pdf",
+      "allowed": true,
+      "normalized": "application/pdf",
+      "textual": false
+    },
+    {
+      "input": "application/x-shockwave-flash",
+      "allowed": false,
+      "normalized": "application/octet-stream",
+      "textual": false
+    },
+    {
+      "input": "text/javascript",
+      "allowed": false,
+      "normalized": "application/octet-stream",
+      "textual": false
+    },
+    {
+      "input": "",
+      "allowed": false,
+      "normalized": "application/octet-stream",
+      "textual": false
+    }
+  ],
+  "responseHeaders": {
+    "content-type": "text/html; charset=utf-8",
+    "content-length": "1234",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    "cross-origin-resource-policy": "same-origin",
+    "x-quadton-proxy": "1"
+  },
+  "botChallenge": [
+    {
+      "status": 200,
+      "headers": {},
+      "body": "Just a moment",
+      "expected": false
+    },
+    {
+      "status": 403,
+      "headers": {},
+      "body": "forbidden",
+      "expected": false
+    },
+    {
+      "status": 403,
+      "headers": {},
+      "body": "<title>Just a moment...</title> Cloudflare challenge",
+      "expected": true
+    },
+    {
+      "status": 503,
+      "headers": {
+        "cf-mitigated": "challenge"
+      },
+      "body": "",
+      "expected": true
+    }
+  ]
+}

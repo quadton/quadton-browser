@@ -1,0 +1,15 @@
+[package]
+name = "quadton-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Quadton native HTTP client and fetch proxy core."
+
+[dependencies]
+quadton-privacy = { path = "../quadton-privacy" }
+quadton-contracts = { path = "../quadton-contracts" }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+futures-util = "0.3"
+url = { workspace = true }

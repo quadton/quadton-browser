@@ -1,0 +1,15 @@
+[package]
+name = "quadton-css"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CSS tokenizer, parser, values, selectors and cascade."
+
+[dependencies]
+quadton-dom = { path = "../quadton-dom" }
+regex = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+quadton-html = { path = "../quadton-html" }
+serde_json = { workspace = true }

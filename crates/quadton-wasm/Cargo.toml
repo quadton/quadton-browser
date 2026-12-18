@@ -1,0 +1,15 @@
+[package]
+name = "quadton-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C ABI and WebAssembly entry points for the Quadton engine."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+quadton-engine = { path = "../quadton-engine" }
+quadton-scripts = { path = "../quadton-scripts" }
+serde = { workspace = true }
+serde_json = { workspace = true }

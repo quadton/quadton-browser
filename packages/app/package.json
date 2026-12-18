@@ -7,10 +7,12 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc -p tsconfig.json --noEmit && vite build",
-    "preview": "vite preview --host 0.0.0.0 --port 4173"
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@quadton/engine": "1.0.0-alpha.1"
+    "@quadton/engine": "1.0.0-alpha.1",
+    "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {
     "vite": "^5.4.11"

@@ -12,16 +12,22 @@
   "scripts": {
     "dev": "npm run dev -w @quadton/app",
     "build": "npm run build -w @quadton/engine && npm run build -w @quadton/app",
-    "test": "npm run test -w @quadton/engine",
+    "test": "npm run test -w @quadton/engine && npm run test -w @quadton/app",
     "test:watch": "npm run test:watch -w @quadton/engine",
     "typecheck": "tsc -p packages/engine/tsconfig.json --noEmit && tsc -p packages/app/tsconfig.json --noEmit",
     "lint": "node scripts/lint.mjs",
     "bench": "node scripts/bench.mjs",
     "proxy": "node server/proxy-server.mjs",
     "icons": "node scripts/gen-brand.mjs",
-    "check": "npm run lint && npm run typecheck && npm run test && npm run build"
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "tauri": "tauri",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build",
+    "check:wasm": "node scripts/check-wasm.mjs",
+    "check": "npm run lint && npm run typecheck && npm run test && npm run build && npm run check:wasm"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "@vitest/coverage-v8": "^2.1.8",
     "typescript": "^5.6.3",
     "vitest": "^2.1.8"
