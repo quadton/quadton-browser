@@ -1,0 +1,48 @@
+--- a/browser/components/newtab/AboutNewTabRedirector.sys.mjs
++++ b/browser/components/newtab/AboutNewTabRedirector.sys.mjs
+@@ -460,7 +460,7 @@
+   }
+ 
+   getChromeURI() {
+-    return Services.io.newURI("chrome://browser/content/blanktab.html");
++    return Services.io.newURI("chrome://browser/content/quadton-start.html");
+   }
+ 
+   QueryInterface = ChromeUtils.generateQI(["nsIAboutModule"]);
+--- a/browser/base/jar.mn
++++ b/browser/base/jar.mn
+@@ -31,6 +31,7 @@
+         content/browser/aboutTabCrashed.js            (content/aboutTabCrashed.js)
+         content/browser/aboutTabCrashed.xhtml         (content/aboutTabCrashed.xhtml)
+         content/browser/blanktab.html                 (content/blanktab.html)
++        content/browser/quadton-start.html             (content/quadton-start.html)
+         content/browser/browser.js                    (content/browser.js)
+ *       content/browser/browser.xhtml                 (content/browser.xhtml)
+         content/browser/browser-a11yUtils.js          (content/browser-a11yUtils.js)
+--- a/browser/app/profile/firefox.js
++++ b/browser/app/profile/firefox.js
+@@ -307,12 +307,13 @@
+ // 0 = blank, 1 = home (browser.startup.homepage), 2 = last visited page, 3 = resume previous browser session
+ // The behavior of option 3 is detailed at: http://wiki.mozilla.org/Session_Restore
+ pref("browser.startup.page",                1);
+-pref("browser.startup.homepage",            "about:home");
++pref("browser.startup.homepage",            "about:newtab");
++pref("browser.newtabpage.enabled",          false);
+ pref("browser.startup.homepage.abouthome_cache.enabled", true);
+ pref("browser.startup.homepage.abouthome_cache.loglevel", "Warn");
+ 
+ // Whether we should skip the homepage when opening the first-run page
+-pref("browser.startup.firstrunSkipsHomepage", true);
++pref("browser.startup.firstrunSkipsHomepage", false);
+ 
+ // Whether we should show the session-restore infobar on startup
+ pref("browser.startup.couldRestoreSession.count", 0);
+@@ -2111,7 +2112,7 @@
+ pref("browser.newtabpage.sponsor-protection.enabled", true);
+ 
+ // Separate about welcome
+-pref("browser.aboutwelcome.enabled", true);
++pref("browser.aboutwelcome.enabled", false);
+ // Used to set multistage welcome UX
+ pref("browser.aboutwelcome.screens", "");
+ // Whether to gate loading about:welcome on Nimbus experiments having loaded.

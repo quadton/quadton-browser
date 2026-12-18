@@ -1,0 +1,8 @@
+<!-- Generic PDF document icon for Quadton Browser. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <path d="M52 16h112l44 44v180H52z" fill="#FAFAFA" stroke="#80808E" stroke-width="4"/>
+  <path d="M164 16v44h44" fill="none" stroke="#80808E" stroke-width="4"/>
+  <rect x="36" y="136" width="184" height="84" rx="8" fill="#FFD740"/>
+  <rect x="36" y="136" width="184" height="84" rx="8" fill="none" stroke="#1C1C1E" stroke-width="4"/>
+  <text x="128" y="194" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-size="52" font-weight="800" fill="#1C1C1E">PDF</text>
+</svg>

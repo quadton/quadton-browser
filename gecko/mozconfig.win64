@@ -1,0 +1,29 @@
+# Quadton Browser Milestone 1 - Firefox ESR 153.9.0esr
+# Windows x64 cross-build from Ubuntu (clang-cl + lld-link, MSVC ABI).
+
+ac_add_options --enable-project=browser
+ac_add_options --target=x86_64-pc-windows-msvc
+ac_add_options --enable-bootstrap
+ac_add_options --with-branding=browser/branding/quadton
+
+# Release-style optimized build, but without debug symbols or test binaries
+# to keep memory and disk use inside a free 4-core / 16 GB runner.
+ac_add_options --enable-release
+ac_add_options --enable-optimize
+ac_add_options --disable-debug
+ac_add_options --disable-debug-symbols
+ac_add_options --disable-tests
+
+# Milestone 1 ships a manually updated, standalone browser:
+# no Mozilla updater, maintenance service, crash reporter or default-browser agent.
+ac_add_options --disable-updater
+ac_add_options --disable-maintenance-service
+ac_add_options --disable-crashreporter
+ac_add_options --disable-default-browser-agent
+
+mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-quadton-win64
+
+# Fixed default build ID (overridable from the workflow input) and modest
+# parallelism for 16 GB RAM (plus swap).
+export MOZ_BUILD_DATE="${MOZ_BUILD_DATE:-20261218000000}"
+export CARGO_BUILD_JOBS=3

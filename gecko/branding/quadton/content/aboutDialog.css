@@ -1,0 +1,73 @@
+/* Quadton Browser 4.0.0-alpha.1 about dialog theme. */
+
+#aboutDialogContainer {
+  background-color: #f5f5f7;
+  color: #1c1c1e;
+  color-scheme: light;
+}
+
+#leftBox {
+  background-color: #1c1c1e;
+  border-radius: 18px;
+  margin: 20px 0 20px 22px;
+  min-width: 190px;
+  background-position: center 50%;
+  background-size: 132px auto;
+}
+
+#rightBox {
+  background-size: auto 40px;
+  margin-inline: 62px 24px;
+  padding-top: 72px;
+}
+
+#bottomBox {
+  background-color: rgba(0, 0, 0, 0.04);
+  padding: 15px 10px;
+}
+
+#trademark {
+  font-size: xx-small;
+  text-align: center;
+  margin-block: 10px;
+  color: #5a5a60;
+}
+
+/* Hide upstream Mozilla community and donation blurbs; keep licence links. */
+#communityDesc,
+#contributeDesc,
+#experimental,
+#submit-feedback,
+#aboutDialogHelpLink {
+  display: none !important;
+}
+
+#release,
+#version,
+#currentChannel {
+  color: inherit;
+}
+
+.text-link {
+  color: #7a4f00;
+}
+
+@media (prefers-color-scheme: dark) {
+  #aboutDialogContainer {
+    background-color: #121214;
+    color: #f5f5f7;
+    color-scheme: dark;
+  }
+
+  #bottomBox {
+    background-color: rgba(255, 255, 255, 0.04);
+  }
+
+  #trademark {
+    color: #a0a0a8;
+  }
+
+  .text-link {
+    color: #ffd740;
+  }
+}
