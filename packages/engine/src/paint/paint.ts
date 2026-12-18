@@ -13,7 +13,7 @@ export type PaintCommand =
   | { op: 'pushOpacity'; opacity: number }
   | { op: 'popOpacity' }
   | { op: 'drawText'; x: number; y: number; text: string; font: string; color: RGBA; underline?: boolean; lineThrough?: boolean }
-  | { op: 'drawImage'; src: string; x: number; y: number; w: number; h: number; radii?: Radii; fit?: 'fill' | 'cover' }
+  | { op: 'drawImage'; src: string; x: number; y: number; w: number; h: number; radii?: Radii; fit?: 'fill' | 'contain' | 'cover' }
   | {
       op: 'drawSvg';
       x: number;
@@ -313,7 +313,9 @@ function paintReplaced(commands: PaintCommand[], box: Box, images: Record<string
     }
     if (r.svg) return;
     if (res) {
-      commands.push({ op: 'drawImage', src: r.src ?? '', x, y, w, h, fit: 'fill' });
+      const fitRaw = (box.style.get('object-fit') || 'fill').toLowerCase();
+      const fit = fitRaw === 'contain' ? 'contain' : fitRaw === 'cover' ? 'cover' : 'fill';
+      commands.push({ op: 'drawImage', src: r.src ?? '', x, y, w, h, fit });
     } else {
       commands.push({ op: 'fillRect', x, y, w, h, color: { r: 233, g: 235, b: 240, a: 1 } });
       commands.push({ op: 'fillRect', x, y, w, h: 1, color: { r: 205, g: 208, b: 216, a: 1 } });

@@ -54,6 +54,12 @@ function drawImageCommand(ctx: CanvasRenderingContext2D, cmd: Extract<PaintComma
       const sx = (w - sw) / 2;
       const sy = (h - sh) / 2;
       ctx.drawImage(data, sx, sy, sw, sh, cmd.x, cmd.y, cmd.w, cmd.h);
+    } else if (cmd.fit === 'contain') {
+      const { w, h } = imageSize(res);
+      const scale = Math.min(cmd.w / w, cmd.h / h);
+      const dw = w * scale;
+      const dh = h * scale;
+      ctx.drawImage(data, cmd.x + (cmd.w - dw) / 2, cmd.y + (cmd.h - dh) / 2, dw, dh);
     } else {
       ctx.drawImage(data, cmd.x, cmd.y, cmd.w, cmd.h);
     }

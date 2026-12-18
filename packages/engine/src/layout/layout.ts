@@ -65,6 +65,18 @@ interface BlockOpts {
 // ---------------------------------------------------------------------------
 
 /** Resolve a computed style length to px. Percentages use `basis`; null means auto/none. */
+let activeContainerW: number | null = null;
+let activeContainerH: number | null = null;
+
+function aspectRatioOf(style: Style): number | null {
+  const raw = (style.get('aspect-ratio') ?? '').trim().toLowerCase();
+  if (!raw || raw === 'auto') return null;
+  const parts = raw.split('/').map((p) => parseFloat(p.trim()));
+  if (parts.length === 1 && Number.isFinite(parts[0]) && parts[0] > 0) return parts[0];
+  if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1]) && parts[0] > 0 && parts[1] > 0) return parts[0] / parts[1];
+  return null;
+}
+
 function len(style: Style, prop: string, basis: number | null): number | null {
   const raw = (style.get(prop) ?? '').trim();
   if (!raw || raw === 'auto' || raw === 'none' || raw === 'normal' || raw === 'content' || raw === 'min-content' || raw === 'max-content') return null;
@@ -81,6 +93,8 @@ function len(style: Style, prop: string, basis: number | null): number | null {
       viewportWidth: 0,
       viewportHeight: 0,
       percentBase: basis,
+      containerWidth: activeContainerW,
+      containerHeight: activeContainerH,
     });
   }
   const v = parseFloat(raw);
@@ -413,14 +427,31 @@ function layoutBlockBox(box: Box, cb: CB, ctx: Ctx, opts: BlockOpts = {}): void 
 
   // --- explicit height ---
   let contentH: number | null = null;
+  let aspectH: number | null = null;
   if (opts.forcedHeight != null) {
     contentH = Math.max(0, opts.forcedHeight - cy);
   } else {
     const specH = len(s, 'height', cb.height);
     if (specH != null) contentH = Math.max(0, isBorderBox(s) ? specH - cy : specH);
+    else {
+      const ar = aspectRatioOf(s);
+      if (ar != null && box.cw > 0) {
+        contentH = box.cw / ar;
+        aspectH = contentH;
+      }
+    }
   }
   box.explicitHeight = contentH != null;
   box.ch = contentH ?? 0;
+
+  // Container queries: descendants resolve cqw/cqh against this box.
+  const prevCW = activeContainerW;
+  const prevCH = activeContainerH;
+  const containerType = (s.get('container-type') || 'normal').toLowerCase();
+  if (containerType === 'size' || containerType === 'inline-size') {
+    activeContainerW = box.cw;
+    activeContainerH = containerType === 'size' ? (contentH ?? 0) : null;
+  }
 
   // --- content layout ---
   const positionedHere = isPositioned || box === ctx.rootBox;
@@ -431,9 +462,12 @@ function layoutBlockBox(box: Box, cb: CB, ctx: Ctx, opts: BlockOpts = {}): void 
   else if (display === 'grid' || display === 'inline-grid') autoContentH = layoutGrid(box, ctx, contentH, cb);
   else if (display === 'table' || display === 'inline-table') autoContentH = layoutTable(box, ctx);
   else autoContentH = layoutBlockFlow(box, ctx, contentH, opts.listMarker);
+  activeContainerW = prevCW;
+  activeContainerH = prevCH;
   const ownPending: PendingAbs[] = positionedHere ? ctx.absStack.pop()! : [];
 
   let finalContentH = resolveHeightBounds(box, contentH ?? autoContentH, cb.height);
+  if (aspectH != null) finalContentH = Math.max(finalContentH, autoContentH);
   box.ch = finalContentH;
   box.height = finalContentH + cy;
 

@@ -599,6 +599,11 @@ export function computeStyleTree(doc: QDocument, options: StyleOptions = {}): Ma
           values[prop] = lower;
           continue;
         }
+        if (/\d(?:cqw|cqh|cqi|cqb|cqmin|cqmax)\b/.test(lower)) {
+          // Container query units resolve during layout, not against the viewport.
+          values[prop] = lower;
+          continue;
+        }
         const px = evaluateLength(lower, ctx);
         if (px !== null) values[prop] = `${Math.round(px * 1000) / 1000}px`;
         else if (/^[+-]?(\d+\.?\d*|\.\d+)%$/.test(lower)) values[prop] = lower;

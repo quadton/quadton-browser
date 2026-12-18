@@ -182,6 +182,9 @@ export interface LengthContext {
   viewportHeight: number;
   /** Base for percentages. null means percentages cannot resolve (treated as auto / 0). */
   percentBase?: number | null;
+  /** Size of the nearest query container for cqw/cqh/cqi/cqb units. */
+  containerWidth?: number | null;
+  containerHeight?: number | null;
 }
 
 export const ABSOLUTE_UNITS: Record<string, number> = {
@@ -199,7 +202,7 @@ export function resolveLength(raw: string, ctx: LengthContext): number | null {
   const s = raw.trim().toLowerCase();
   if (!s) return null;
   if (s === '0') return 0;
-  const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|pt|pc|in|cm|mm|q|em|rem|%|vw|vh|vmin|vmax|ch|ex)$/.exec(s);
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|pt|pc|in|cm|mm|q|em|rem|%|vw|vh|vmin|vmax|ch|ex|cqw|cqh|cqi|cqb|cqmin|cqmax)$/.exec(s);
   if (!m) return null;
   const value = parseFloat(m[1]);
   const unit = m[2];
@@ -223,6 +226,16 @@ export function resolveLength(raw: string, ctx: LengthContext): number | null {
       return (value / 100) * Math.min(ctx.viewportWidth, ctx.viewportHeight);
     case 'vmax':
       return (value / 100) * Math.max(ctx.viewportWidth, ctx.viewportHeight);
+    case 'cqw':
+    case 'cqi':
+      return (value / 100) * (ctx.containerWidth ?? ctx.viewportWidth);
+    case 'cqh':
+    case 'cqb':
+      return (value / 100) * (ctx.containerHeight ?? ctx.viewportHeight);
+    case 'cqmin':
+      return (value / 100) * Math.min(ctx.containerWidth ?? ctx.viewportWidth, ctx.containerHeight ?? ctx.viewportHeight);
+    case 'cqmax':
+      return (value / 100) * Math.max(ctx.containerWidth ?? ctx.viewportWidth, ctx.containerHeight ?? ctx.viewportHeight);
   }
   return null;
 }
@@ -334,7 +347,7 @@ function evalCalc(expr: string, ctx: LengthContext): number | null {
       return evaluateLength(sub, ctx);
     }
     // Number with optional unit.
-    const m = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(px|pt|pc|in|cm|mm|q|em|rem|%|vw|vh|vmin|vmax|ch|ex)?/i.exec(s.slice(i));
+    const m = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(px|pt|pc|in|cm|mm|q|em|rem|%|vw|vh|vmin|vmax|ch|ex|cqw|cqh|cqi|cqb|cqmin|cqmax)?/i.exec(s.slice(i));
     if (!m) return null;
     i += m[0].length;
     if (m[1]) return resolveLength(m[0], ctx);
