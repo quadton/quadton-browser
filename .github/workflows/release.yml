@@ -68,9 +68,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Generate desktop icons
+        run: npm run tauri -- icon src-tauri/icons/icon.png
+
       - name: Build Tauri bundles
         shell: bash
-        run: npm run desktop:build -- ${{ matrix.args }}
+        run: |
+          set +e
+          npm run desktop:build -- ${{ matrix.args }} > tauri-build.log 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            tail -n 160 tauri-build.log
+          fi
+          exit "$status"
         env:
           CI: true
 
