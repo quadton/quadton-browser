@@ -39,6 +39,12 @@ jobs:
       - name: Build engine and app
         run: npm run build
 
+      - name: WASM demo built
+        run: test -f packages/app/dist/wasm-demo.html && test -f packages/app/dist/wasm/quadton_engine.wasm
+
+      - name: WASM artifact smoke check
+        run: npm run check:wasm
+
       - name: Benchmark smoke run
         run: npm run bench
 
@@ -80,7 +86,12 @@ jobs:
         run: git diff --exit-code -- packages/contracts
 
       - name: Portable crates compile for wasm32
-        run: cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy --target wasm32-unknown-unknown
+        run: cargo check -p quadton-dom -p quadton-html -p quadton-css -p quadton-privacy -p quadton-text -p quadton-layout -p quadton-paint -p quadton-render -p quadton-wasm --target wasm32-unknown-unknown
+
+      - name: Build WASM engine and smoke check fresh output
+        run: |
+          cargo build -p quadton-wasm --target wasm32-unknown-unknown --release
+          node scripts/check-wasm.mjs target/wasm32-unknown-unknown/release/quadton_wasm.wasm
 
       - name: Build Vercel proxy binary
         run: cargo build --bin proxy

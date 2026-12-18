@@ -25,13 +25,13 @@ frontend shell, UI and extensions stay TypeScript. Production stays on v1 until 
 | # | Name | Status | Main scope |
 | --- | --- | --- | --- |
 | 1 | Rust core + proxy | Done (`0de7653`) | `quadton-html`, `quadton-dom`, `quadton-css`, `quadton-privacy`, `quadton-net`, `quadton-contracts`, `api/proxy.rs`, generated TS contracts, captured v1 parity fixtures, CI Rust job. |
-| 2 | Pixels + WASM | Current | `quadton-text`, `quadton-layout`, `quadton-paint`, `quadton-render`, `quadton-wasm`; prebuilt WASM artifact committed at `packages/app/public/wasm/quadton_engine.wasm` (rebuild with `npm run build:wasm`); Web Worker demo at `/wasm-demo.html` rendering offline samples and live pages fetched through `/api/proxy`; CSP `'wasm-unsafe-eval'`; Rust tests, WASM smoke check, CI. |
+| 2 | Pixels + WASM | Done (`dd17f8b`) | `quadton-text`, `quadton-layout`, `quadton-paint`, `quadton-render`, `quadton-wasm`; prebuilt WASM artifact committed at `packages/app/public/wasm/quadton_engine.wasm` (rebuild with `npm run build:wasm`); Web Worker demo at `/wasm-demo.html` rendering offline samples and live pages fetched through `/api/proxy`; CSP `'wasm-unsafe-eval'`; Rust tests, WASM smoke check, CI. |
 | 3 | Desktop shell + engine cutover | Next | Desktop host for the Rust engine (Tauri or equivalent free/open-source shell) with the TypeScript frontend; switch the app from the v1 TypeScript engine to the Rust/WASM pipeline for parsing, style, layout, paint and pixels; keep tabs, omnibox, privacy centre and overlays in TypeScript; port the remaining layout/CSS parity gaps; desktop build scaffolding. |
 | 4 | QuickJS page scripts | Planned | Embed QuickJS via `rquickjs` for page JavaScript, built natively and to WASM so desktop and the web demo run the same script engine. See below. |
 | 5 | Extensions + polish | Planned | Extensions stay TypeScript; a compile step turns them into QuickJS-compatible scripts/bytecode that run on the same sandboxed QuickJS host as page scripts. Extension APIs (storage, tabs, content scripts) are exposed through Rust with explicit permissions. Shell polish, remaining privacy/UX parity work. |
 | 6 | v3 cutover + release prep | Planned | Cut production (`main` / Vercel) over to the Rust engine after the v3 script support work is finished and verified. Build desktop installers (Windows, macOS, Linux) in CI, write release notes, prepare the GitHub release on `quadton/quadton-browser` with installers, notes and the web demo link. Do **not** publish until Bunny says yes. |
 
-## Milestone 2 scope (current)
+## Milestone 2 scope (done in `dd17f8b`)
 
 - `quadton-text`: embedded bitmap font metrics and glyph masks shared by layout and raster.
 - `quadton-layout`: box tree plus block flow, inline runs and wrapping, lists, flex rows, tables and
@@ -107,7 +107,7 @@ rest of the engine through explicit bindings.
 
 When milestone 4 script support and the v3 cutover work are finished and accepted:
 
-- Build and attach desktop installers for Windows, macOS and Linux (from the Rust/desktop build in CI).
+- Build and attach desktop installers for Windows, macOS, and Linux (from the Rust/desktop build in CI).
 - Prepare release notes that state what works, what is still a known limit, the privacy model, the web
   demo URL and install instructions.
 - Prepare a GitHub release on `quadton/quadton-browser` with the installers, release notes and web demo
