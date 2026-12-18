@@ -460,7 +460,10 @@ export class PageView {
       // non-link text (e.g. fast.com) still depends on scripts to work.
       const nonLinkLen = this.nonLinkTextLength;
       const noscriptWarning = /<noscript[^>]*>[\s\S]{15,}?<\/noscript>/i.test(rawHtml);
-      this.scriptBanner.hidden = !(noscriptWarning || (hasScripts && (renderedLen < 500 || nonLinkLen < 200)));
+      // Script-only shells (e.g. fast.com) often lack headings/articles and keep
+      // hidden result panels in the DOM, so text length alone is not enough.
+      const hasContentStructure = doc.querySelector('h1, article, main') !== null;
+      this.scriptBanner.hidden = !(noscriptWarning || (hasScripts && (renderedLen < 500 || nonLinkLen < 200 || !hasContentStructure)));
       // Pages that build themselves with scripts send almost no text; say so clearly.
       if (textLen < 30 && hasScripts) {
         const info = errorInfo('script_required', finalUrl);
