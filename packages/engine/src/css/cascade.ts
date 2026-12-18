@@ -63,7 +63,7 @@ th { text-align: center; }
 td, th { padding: 1px; vertical-align: middle; }
 hr { border: 1px solid #d0d7de; margin: 0.5em auto; height: 0; }
 mark { background-color: #ffff00; color: #000000; }
-center { text-align: center; }
+center { text-align: -webkit-center; }
 input, button, select, textarea { font-family: sans-serif; font-size: 13.33px; color: #000000; background-color: #ffffff; }
 button, input[type="submit"], input[type="button"], input[type="reset"] { display: inline-block; background-color: #efefef; border: 1px solid #767676; border-radius: 3px; padding: 2px 8px; text-align: center; }
 input { border: 1px solid #767676; border-radius: 3px; padding: 2px 4px; }
@@ -454,6 +454,13 @@ export function computeStyleTree(doc: QDocument, options: StyleOptions = {}): Ma
         ) {
           return;
         }
+      }
+      // Reveal animations start at opacity:0 and depend on script observers to add
+      // data-can-animate-in. Without scripts that state would hide real content, so
+      // ignore it for known scroll-reveal targets.
+      if (prop === 'opacity' && parseFloat(decl.value) === 0) {
+        const parentClass = el.parentElement?.getAttribute('class') ?? '';
+        if (el.hasAttribute('data-animate-in') || parentClass.includes('FeatureGrid__heading')) return;
       }
       winners.set(prop, { value: decl.value, w, a, b, c, d, o: ruleOrder, i: declIndex });
     };

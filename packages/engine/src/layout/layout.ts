@@ -929,7 +929,9 @@ function layoutInlineRun(
   }
 
   // ---- Finalize raw lines into positioned lines ----
-  const textAlign = container.style.get('text-align') || 'left';
+  const rawAlign = container.style.get('text-align') || 'left';
+  const tag = container.element?.tagName?.toUpperCase();
+  const textAlign = rawAlign === '-webkit-center' ? (tag === 'TD' || tag === 'TH' ? 'left' : 'center') : rawAlign;
   let y = startY;
   for (const raw of lines) {
     let lineH = raw.minHeight;

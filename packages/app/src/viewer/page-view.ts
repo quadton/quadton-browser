@@ -254,6 +254,28 @@ export class PageView {
     return out.join(' ').slice(0, 4000);
   }
 
+  /** Length of rendered text that is not inside links (navigation/menu text excluded). */
+  get nonLinkTextLength(): number {
+    if (!this.layout) return 0;
+    let total = 0;
+    const visit = (b: LayoutResult['root']): void => {
+      for (const line of b.lines) {
+        for (const f of line.fragments) {
+          let node = f.element;
+          let linked = false;
+          while (node) {
+            if (node.tagName?.toUpperCase() === 'A') { linked = true; break; }
+            node = node.parentElement;
+          }
+          if (!linked) total += f.text.length;
+        }
+      }
+      for (const c of b.children) visit(c);
+    };
+    visit(this.layout.root);
+    return total;
+  }
+
   // -------------------------------------------------------------------------
   // Loading
   // -------------------------------------------------------------------------
@@ -434,8 +456,11 @@ export class PageView {
       this.renderNow();
       // Pages that need scripts: a <noscript> warning, or a script shell with little rendered text.
       const renderedLen = this.visibleText.trim().length;
+      // Menus/language pickers are often links; a shell with scripts and almost no
+      // non-link text (e.g. fast.com) still depends on scripts to work.
+      const nonLinkLen = this.nonLinkTextLength;
       const noscriptWarning = /<noscript[^>]*>[\s\S]{15,}?<\/noscript>/i.test(rawHtml);
-      this.scriptBanner.hidden = !(noscriptWarning || (hasScripts && renderedLen < 500));
+      this.scriptBanner.hidden = !(noscriptWarning || (hasScripts && (renderedLen < 500 || nonLinkLen < 200)));
       // Pages that build themselves with scripts send almost no text; say so clearly.
       if (textLen < 30 && hasScripts) {
         const info = errorInfo('script_required', finalUrl);
